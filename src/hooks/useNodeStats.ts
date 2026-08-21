@@ -17,11 +17,13 @@ import { errDisplay } from "../lib/errors";
 
 export function useNodeStats(node: string | undefined): void {
   const phase = useStore((s) => s.connection.phase);
+  const activeCid = useStore((s) => s.activeCid);
 
   useEffect(() => {
     if (!node || phase !== "connected") return;
 
     const provider = getProvider();
+    const cid = activeCid ?? "";
     let cancelled = false;
 
     // Backfill from Prometheus first (B38) so the charts open populated instead
@@ -32,9 +34,8 @@ export function useNodeStats(node: string | undefined): void {
       .nodeHistory(node)
       .then((history) => {
         if (!cancelled) {
-        const { activeCid } = useStore.getState();
-        useStore.getState().seedNodeSamples(activeCid ?? "", node, history);
-      }
+          useStore.getState().seedNodeSamples(cid, node, history);
+        }
       })
       .catch(() => {
         // No history is a normal state, not an error worth showing: the live
@@ -46,7 +47,7 @@ export function useNodeStats(node: string | undefined): void {
       // failures (no exporter, forward refused) through onNodeStatsError instead,
       // since they happen after this call has returned.
       if (!cancelled) {
-        useStore.getState().setNodeStatsError(useStore.getState().activeCid ?? "", node, errDisplay(e));
+        useStore.getState().setNodeStatsError(cid, node, errDisplay(e));
       }
     });
 
@@ -56,5 +57,5 @@ export function useNodeStats(node: string | undefined): void {
         // Best-effort: the backend also drops scrapers on reset.
       });
     };
-  }, [node, phase]);
+  }, [node, phase, activeCid]);
 }

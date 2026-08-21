@@ -33,12 +33,14 @@ export function parseJsonPath(path: string): (string | number)[] | null {
   let s = path.trim();
   if (s.startsWith("{") && s.endsWith("}")) s = s.slice(1, -1);
   if (s.startsWith("$")) s = s.slice(1);
+  if (!s.startsWith(".")) return null;
   const segs: (string | number)[] = [];
   let field = "";
   let i = 0;
   while (i < s.length) {
     const ch = s[i];
     if (ch === ".") {
+      if (!field && i > 0 && s[i - 1] === ".") return null;
       if (field) {
         segs.push(field);
         field = "";
@@ -61,6 +63,7 @@ export function parseJsonPath(path: string): (string | number)[] | null {
     }
   }
   if (field) segs.push(field);
+  if (!segs.length || s.endsWith(".")) return null;
   return segs;
 }
 

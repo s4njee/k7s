@@ -16,6 +16,7 @@ import { useStore } from "../store";
 
 export function usePodStats(key: string | undefined): void {
   const phase = useStore((s) => s.connection.phase);
+  const activeCid = useStore((s) => s.activeCid);
 
   useEffect(() => {
     if (!key || phase !== "connected") return;
@@ -29,5 +30,5 @@ export function usePodStats(key: string | undefined): void {
     return () => {
       void provider.unwatchPodStats(key).catch(() => {});
     };
-  }, [key, phase]);
+  }, [key, phase, activeCid]);
 }

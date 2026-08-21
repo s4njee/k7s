@@ -95,7 +95,6 @@ export class TauriProvider implements DataProvider {
   // new cid's subscriptions and the store routes each event by cid.
   private cid: string | null = null;
   private subscribedCids = new Set<string>();
-  private clusterUnsubs: (() => void)[] = [];
   private throttledSubs: (() => void)[] = [];
   // A `throttle` handler (B78) is high-churn (rows at 50/sec, per-node stats) and
   // only subscribed for the ACTIVE cluster — an unviewed background cluster's
@@ -106,6 +105,7 @@ export class TauriProvider implements DataProvider {
     event: string;
     handler: (cid: string, p: unknown) => void;
     throttle?: boolean;
+    unsubs: Map<string, () => void>;
   }[] = [];
 
   /** Invoke a backend command with the active cid injected. Commands that don't
@@ -118,9 +118,10 @@ export class TauriProvider implements DataProvider {
   private subscribeCid(cid: string): void {
     if (this.subscribedCids.has(cid)) return;
     this.subscribedCids.add(cid);
-    for (const { event, handler, throttle } of this.clusterHandlers) {
+    for (const entry of this.clusterHandlers) {
+      const { event, handler, throttle } = entry;
       if (throttle) continue;
-      this.clusterUnsubs.push(subscribe(`${event}:${cid}`, (p: unknown) => handler(cid, p)));
+      entry.unsubs.set(cid, subscribe(`${event}:${cid}`, (p: unknown) => handler(cid, p)));
     }
   }
 
@@ -141,16 +142,25 @@ export class TauriProvider implements DataProvider {
     handler: (cid: string, p: T) => void,
     opts?: { throttle?: boolean },
   ): Unsub {
-    const entry = { event, handler: handler as (cid: string, p: unknown) => void, throttle: opts?.throttle };
+    const entry = {
+      event,
+      handler: handler as (cid: string, p: unknown) => void,
+      throttle: opts?.throttle,
+      unsubs: new Map<string, () => void>(),
+    };
     this.clusterHandlers.push(entry);
     if (entry.throttle) {
       if (this.cid) this.activateCid(this.cid);
     } else {
-      for (const cid of this.subscribedCids) this.subscribeCid(cid);
+      for (const cid of this.subscribedCids) {
+        entry.unsubs.set(cid, subscribe(`${event}:${cid}`, (p: unknown) => handler(cid, p as T)));
+      }
     }
     return () => {
       const i = this.clusterHandlers.indexOf(entry);
       if (i >= 0) this.clusterHandlers.splice(i, 1);
+      for (const unlisten of entry.unsubs.values()) unlisten();
+      entry.unsubs.clear();
     };
   }
 
@@ -564,6 +574,7 @@ export class TauriProvider implements DataProvider {
   ): Promise<LogHandle> {
     // Start the backend stream first so we know its id, then attach listeners to
     // the id-scoped events.
+    const cid = this.cid;
     const streamId = await this.invokeCmd<string>("start_log_stream", {
       namespace: ref.namespace ?? "",
       pod: ref.name,
@@ -574,8 +585,8 @@ export class TauriProvider implements DataProvider {
       previous: opts.previous ?? false,
     });
 
-    const offLine = subscribe<{ lines: LogLine[] }>(`log-line:${this.cid}:${streamId}`, (p) => onLines(p.lines));
-    const offClosed = subscribe<string>(`log-closed:${this.cid}:${streamId}`, onClosed);
+    const offLine = subscribe<{ lines: LogLine[] }>(`log-line:${cid}:${streamId}`, (p) => onLines(p.lines));
+    const offClosed = subscribe<string>(`log-closed:${cid}:${streamId}`, onClosed);
 
     let stopped = false;
     return {
@@ -585,7 +596,7 @@ export class TauriProvider implements DataProvider {
         offLine();
         offClosed();
         // Fire-and-forget: cancel the backend task.
-        void this.invokeCmd("stop_log_stream", { streamId });
+        void this.invokeCmd("stop_log_stream", { cid, streamId });
       },
     };
   }
@@ -626,6 +637,7 @@ export class TauriProvider implements DataProvider {
     onLines: (lines: LogLine[]) => void,
     onClosed: (reason: string) => void,
   ): Promise<LogHandle> {
+    const cid = this.cid;
     const streamId = await this.invokeCmd<string>("start_workload_logs", {
       kind: ref.kind,
       namespace: ref.namespace ?? "",
@@ -635,8 +647,8 @@ export class TauriProvider implements DataProvider {
       sinceSeconds: opts.sinceSeconds ?? null,
     });
 
-    const offLine = subscribe<{ lines: LogLine[] }>(`log-line:${this.cid}:${streamId}`, (p) => onLines(p.lines));
-    const offClosed = subscribe<string>(`log-closed:${this.cid}:${streamId}`, onClosed);
+    const offLine = subscribe<{ lines: LogLine[] }>(`log-line:${cid}:${streamId}`, (p) => onLines(p.lines));
+    const offClosed = subscribe<string>(`log-closed:${cid}:${streamId}`, onClosed);
 
     let stopped = false;
     return {
@@ -645,7 +657,7 @@ export class TauriProvider implements DataProvider {
         stopped = true;
         offLine();
         offClosed();
-        void this.invokeCmd("stop_log_stream", { streamId });
+        void this.invokeCmd("stop_log_stream", { cid, streamId });
       },
     };
   }
@@ -693,25 +705,26 @@ export class TauriProvider implements DataProvider {
     onOutput: (data: string) => void,
     onClosed: (reason: string) => void,
   ): Promise<ShellHandle> {
+    const cid = this.cid;
     const streamId = await this.invokeCmd<string>("start_shell", {
       namespace: ref.namespace ?? "",
       pod: ref.name,
       container,
     });
-    const offOut = subscribe<{ data: string }>(`shell-out:${this.cid}:${streamId}`, (p) => onOutput(p.data));
-    const offClosed = subscribe<string>(`shell-closed:${this.cid}:${streamId}`, onClosed);
+    const offOut = subscribe<{ data: string }>(`shell-out:${cid}:${streamId}`, (p) => onOutput(p.data));
+    const offClosed = subscribe<string>(`shell-closed:${cid}:${streamId}`, onClosed);
 
     let stopped = false;
     return {
-      input: (data: string) => void this.invokeCmd("shell_input", { streamId, data }),
+      input: (data: string) => void this.invokeCmd("shell_input", { cid, streamId, data }),
       resize: (cols: number, rows: number) =>
-        void this.invokeCmd("shell_resize", { streamId, cols, rows }),
+        void this.invokeCmd("shell_resize", { cid, streamId, cols, rows }),
       stop: () => {
         if (stopped) return;
         stopped = true;
         offOut();
         offClosed();
-        void this.invokeCmd("stop_shell", { streamId });
+        void this.invokeCmd("stop_shell", { cid, streamId });
       },
     };
   }

@@ -35,6 +35,14 @@ describe("sortRows", () => {
     expect(names(sortRows(rows, 0, "asc", NOW))).toEqual(["young", "mid", "old"]);
   });
 
+  it("puts malformed age values last", () => {
+    const rows = [
+      row("bad", { text: "unknown", tone: "muted", format: "age" }),
+      row("old", { text: "2026-07-14T12:00:00Z", tone: "muted", format: "age" }),
+    ];
+    expect(names(sortRows(rows, 0, "asc", NOW))).toEqual(["old", "bad"]);
+  });
+
   it("sorts CPU/MEM by numeric sort key with missing last", () => {
     const rows = [
       row("big", { text: "3.2Gi", tone: "secondary", sort: 3.2 * 1024 ** 3 }),

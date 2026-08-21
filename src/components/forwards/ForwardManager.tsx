@@ -9,7 +9,7 @@
  * is the full management surface.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./ForwardManager.module.css";
 import { useStore } from "../../store";
 import { getProvider } from "../../providers";
@@ -48,6 +48,19 @@ export function ForwardManager() {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, setOpen]);
+
   // Presets need a live cluster: disconnected or stale → disabled.
   const online = connection.phase === "connected" && !clusterStatus?.stale;
 
@@ -82,8 +95,13 @@ export function ForwardManager() {
   };
 
   const stop = async (id: string) => {
-    await getProvider().stopPortForward(id);
-    await refresh();
+    setError(null);
+    try {
+      await getProvider().stopPortForward(id);
+      await refresh();
+    } catch (e) {
+      setError(errDisplay(e));
+    }
   };
 
   const editForwardPort = async (f: ForwardInfo) => {

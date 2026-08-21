@@ -19,6 +19,7 @@ export function useCustomKindWatch(): void {
   const nav = useStore((s) => s.nav);
   const customKinds = useStore((s) => s.customKinds);
   const phase = useStore((s) => s.connection.phase);
+  const activeCid = useStore((s) => s.activeCid);
 
   useEffect(() => {
     // Built-in kinds are watched eagerly by the backend on connect.
@@ -44,5 +45,5 @@ export function useCustomKindWatch(): void {
         // Teardown is best-effort; the backend also drops these on reset.
       });
     };
-  }, [nav, customKinds, phase]);
+  }, [nav, customKinds, phase, activeCid]);
 }

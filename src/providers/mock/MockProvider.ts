@@ -61,8 +61,8 @@ import { mockProperties } from "./properties";
 /** Interval (ms) between mock log lines, matching the prototype's default. */
 const LOG_TICK_MS = 900;
 
-/** Fixed status matching the prototype's status bar (v1.31, 42ms, 6/6, 41/63%). */
-const MOCK_STATUS: ClusterStatus = {
+/** Fixed status values matching the prototype's status bar. */
+const MOCK_STATUS: Omit<ClusterStatus, "lastSeenMs"> = {
   connected: true,
   version: "v1.31",
   apiLatencyMs: 42,
@@ -71,7 +71,6 @@ const MOCK_STATUS: ClusterStatus = {
   cpuPercent: 41,
   memPercent: 63,
   stale: false,
-  lastSeenMs: Date.now(),
 };
 
 /** A fully-live watcher-health map (B74-L): every mock kind is healthy. */
@@ -112,9 +111,9 @@ export class MockProvider implements DataProvider {
   private nodeStatsErrCbs = new Set<(cid: string, e: NodeStatsError) => void>();
   private podStatsCbs = new Set<(cid: string, key: string, s: PodSample) => void>();
   /** Live synthetic series per node (B27), cleared by unwatchNodeStats. */
-  private nodeTimers = new Map<string, ReturnType<typeof setInterval>>();
+  private nodeTimers = new Map<string, { interval: ReturnType<typeof setInterval>; initial: ReturnType<typeof setTimeout> }>();
   /** Live synthetic per-pod series, cleared by unwatchPodStats. */
-  private podTimers = new Map<string, ReturnType<typeof setInterval>>();
+  private podTimers = new Map<string, { interval: ReturnType<typeof setInterval>; initial: ReturnType<typeof setTimeout> }>();
 
   // ---- one-shot commands ----
 
@@ -128,7 +127,7 @@ export class MockProvider implements DataProvider {
     // routed to the connected cid so the store retains per-cluster data).
     this.currentContext = context;
     this.emitAllRows();
-    for (const cb of this.statusCbs) cb(context, MOCK_STATUS);
+    for (const cb of this.statusCbs) cb(context, { ...MOCK_STATUS, lastSeenMs: Date.now() });
     for (const cb of this.watchCbs) cb(context, MOCK_WATCH_COUNT);
     for (const cb of this.healthCbs) cb(context, allLiveHealth());
     return { context, clusterName: context, server: "https://mock.local:6443", version: "v1.31" };
@@ -465,7 +464,7 @@ export class MockProvider implements DataProvider {
 
   onClusterStatus(cb: (cid: string, status: ClusterStatus) => void): Unsub {
     this.statusCbs.add(cb);
-    queueMicrotask(() => cb(this.currentContext ?? "", MOCK_STATUS));
+    queueMicrotask(() => cb(this.currentContext ?? "", { ...MOCK_STATUS, lastSeenMs: Date.now() }));
     return () => {
       this.statusCbs.delete(cb);
     };
@@ -636,14 +635,16 @@ export class MockProvider implements DataProvider {
       this.nodeStatsCbs.forEach((cb) => cb(this.currentContext ?? "", node, sample));
     };
     // First point promptly so the tab isn't empty while you wait.
-    setTimeout(tick, 200);
-    this.nodeTimers.set(node, setInterval(tick, NODE_STATS_TICK_MS));
+    const initial = setTimeout(tick, 200);
+    const interval = setInterval(tick, NODE_STATS_TICK_MS);
+    this.nodeTimers.set(node, { initial, interval });
   }
 
   async unwatchNodeStats(node: string): Promise<void> {
-    const t = this.nodeTimers.get(node);
-    if (t !== undefined) {
-      clearInterval(t);
+    const timers = this.nodeTimers.get(node);
+    if (timers !== undefined) {
+      clearTimeout(timers.initial);
+      clearInterval(timers.interval);
       this.nodeTimers.delete(node);
     }
   }
@@ -681,14 +682,16 @@ export class MockProvider implements DataProvider {
       this.podStatsCbs.forEach((cb) => cb(this.currentContext ?? "", key, sample));
     };
     // First point promptly so the tab isn't empty while you wait.
-    setTimeout(tick, 200);
-    this.podTimers.set(key, setInterval(tick, NODE_STATS_TICK_MS));
+    const initial = setTimeout(tick, 200);
+    const interval = setInterval(tick, NODE_STATS_TICK_MS);
+    this.podTimers.set(key, { initial, interval });
   }
 
   async unwatchPodStats(key: string): Promise<void> {
-    const t = this.podTimers.get(key);
-    if (t !== undefined) {
-      clearInterval(t);
+    const timers = this.podTimers.get(key);
+    if (timers !== undefined) {
+      clearTimeout(timers.initial);
+      clearInterval(timers.interval);
       this.podTimers.delete(key);
     }
   }

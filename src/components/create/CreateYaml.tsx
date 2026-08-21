@@ -42,7 +42,11 @@ export function CreateYaml() {
     setProposed(null);
     setError(null);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+       if (e.key === "Escape") {
+         e.preventDefault();
+         e.stopPropagation();
+         setOpen(false);
+       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -144,11 +148,11 @@ export function CreateYaml() {
 
         {proposed ? (
           <div className={styles.editor}>
-            <CodeEditor value={proposed} editable={false} fontFamily="var(--font-yaml)" />
+             <CodeEditor key="proposed" value={proposed} editable={false} fontFamily="var(--font-yaml)" />
           </div>
         ) : (
           <div className={styles.editor}>
-            <CodeEditor value={draft} editable onChange={setDraft} fontFamily="var(--font-yaml)" />
+             <CodeEditor key="draft" value={draft} editable onChange={setDraft} fontFamily="var(--font-yaml)" />
           </div>
         )}
 

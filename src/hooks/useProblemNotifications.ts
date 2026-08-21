@@ -51,21 +51,24 @@ export function useProblemNotifications(): void {
     let pending: { kind: string; namespace?: string; name: string } | null = null;
 
     const notify = () => {
-      // Never while the window is focused — you're already looking at it.
-      if (typeof document !== "undefined" && document.hasFocus()) return;
       const s = useStore.getState();
       const problems = deriveProblems(s.rows);
       const now = Date.now();
-      for (const p of dueProblems(problems, prev, lastNotified, now, NOTIFY_COOLDOWN)) {
-        const inv = p.involved;
-        if (!inv) continue;
-        const kind = navIdForKind(inv.kind, inv.apiVersion, s.customKinds);
-        if (!kind) continue;
-        lastNotified.set(p.uid, now);
-        pending = { kind, namespace: inv.namespace, name: inv.name };
-        const reason = p.cells[3]?.text ?? p.cells[0]?.text ?? "problem";
-        const cid = s.activeCid ?? "";
-        void getProvider().notifyProblem(cid, { kind, namespace: inv.namespace, name: inv.name }, `[${cid}] ${reason}`);
+      const due = dueProblems(problems, prev, lastNotified, now, NOTIFY_COOLDOWN);
+      // Never notify while the window is focused, but still advance the snapshot
+      // so an unchanged problem is not reported again after blur.
+      if (typeof document === "undefined" || !document.hasFocus()) {
+        for (const p of due) {
+          const inv = p.involved;
+          if (!inv) continue;
+          const kind = navIdForKind(inv.kind, inv.apiVersion, s.customKinds);
+          if (!kind) continue;
+          lastNotified.set(p.uid, now);
+          pending = { kind, namespace: inv.namespace, name: inv.name };
+          const reason = p.cells[3]?.text ?? p.cells[0]?.text ?? "problem";
+          const cid = s.activeCid ?? "";
+          void getProvider().notifyProblem(cid, { kind, namespace: inv.namespace, name: inv.name }, `[${cid}] ${reason}`);
+        }
       }
       // Drop cooldown entries old enough to be forgotten, so the map can't grow
       // without bound on a long-running session.

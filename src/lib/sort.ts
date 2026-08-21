@@ -57,7 +57,8 @@ function sortKey(cell: Cell | undefined, mode: Mode, now: number): number | stri
     case "age": {
       // Real age cells hold an ISO timestamp; sort by age (now - creation).
       const ms = Date.parse(t);
-      return Number.isNaN(ms) ? durationSeconds(t) : (now - ms) / 1000;
+      if (!Number.isNaN(ms)) return (now - ms) / 1000;
+      return /^\d+(?:[dhms]\d*)+$/.test(t) ? durationSeconds(t) : null;
     }
     case "percent":
       return parseFloat(t);

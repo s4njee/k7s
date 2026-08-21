@@ -43,6 +43,9 @@ describe("evalJsonPath (restricted subset)", () => {
     expect(evalJsonPath(".spec.containers[*].name", OBJ)).toBeUndefined();
     expect(evalJsonPath('.metadata.labels["app"]', OBJ)).toBeUndefined();
     expect(evalJsonPath("$[?(.a)]", OBJ)).toBeUndefined();
+    expect(evalJsonPath(".metadata..name", OBJ)).toBeUndefined();
+    expect(evalJsonPath(".metadata.name.", OBJ)).toBeUndefined();
+    expect(evalJsonPath("metadata.name", OBJ)).toBeUndefined();
   });
 });
 
