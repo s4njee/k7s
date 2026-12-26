@@ -41,7 +41,7 @@ regex = "1"
 # --- Time, raw HTTP and encodings ---
 chrono = { version = "0.4", features = ["serde"] }
 http = "1"
-base64 = "0.22"
+base64 = "0.23"
 flate2 = "1"
 
 # --- Local terminal pty (B82) ---
