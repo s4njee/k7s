@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "id": "route-capabilities",
+  "name": "Route Capability Check",
+  "version": "1.0.0",
+  "kinds": [
+    {
+      "kind": "gateway.networking.k8s.io/httproutes",
+      "tabs": [
+        {
+          "id": "capabilities",
+          "title": "Capability Check",
+          "script": "check.js",
+          "readKinds": ["services"]
+        }
+      ]
+    }
+  ]
+}

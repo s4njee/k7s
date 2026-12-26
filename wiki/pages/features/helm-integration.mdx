@@ -1,43 +1,19 @@
-import { Callout } from 'nextra/components'
+# Helm releases and repositories
 
-# Helm Release Lifecycle
+k7s reads standard Helm release Secrets to show installed releases, revision history and rendered Kubernetes objects. Open **Releases** in the sidebar to inspect an existing release. Sensitive value keys are redacted for review.
 
-k7s includes native, zero-dependency Helm support decoded directly from Kubernetes storage Secrets without requiring the `helm` CLI to be installed on your machine.
+## Install or upgrade from a repository
 
----
+Open the Helm workspace to add or refresh a repository and search for charts. k7s shares Helm's repository configuration. Select the Helm executable if the app's login PATH cannot find it. Choose the chart version and a target namespace, then enter your values.
 
-## Visual Showcase
+The preview uses the selected chart archive and proposed values in a server dry-run. Review the rendered resources and apply the plan. If the release revision or target kubeconfig changed while the plan was open, refresh and review a new plan. The confirmation uses the same chart and values as the preview.
 
-![Helm Releases Management](/screenshots/10-helm-releases.png)
-<div className="screenshot-caption">
-  Helm Releases overview: Deployed revisions, chart versions, app versions, and revision detail inspection.
-</div>
+## Inspect revisions and remove releases
 
----
+Open a release's Properties to inspect its history or choose a rollback revision. The action review shows the manifest changes. Review the installed resources before uninstalling. The revision history produced by Helm can also be inspected from your terminal:
 
-## Secret-Based Helm Decoding
+```bash
+helm --kube-context my-context -n staging history my-release
+```
 
-Helm stores release states inside cluster Secrets named `sh.helm.release.v1.<release-name>.v<revision>`.
-
-k7s's Rust backend (`src-tauri/src/kube/helm.rs`) decodes these Secrets directly:
-- **Base64 & Gzip Decompression:** Reads and parses compressed release manifests in Rust.
-- **Values & Metadata:** Extracts chart version, app version, deployed timestamp, user-supplied values, and computed values.
-- **Credential Redaction:** Automatically detects and redacts sensitive keys (passwords, tokens, private keys) in the Values panel.
-
----
-
-## Helm Features
-
-### 1. Release Overview & Installed Objects
-Lists all deployed Helm releases, their current status (`deployed`, `superseded`, `failed`, `uninstalled`), and every Kubernetes object created by that release.
-
-### 2. Revision History
-View complete revision history with timestamps, chart versions, and notes.
-
-### 3. Server-Side Rollback
-Roll back a Helm release to any prior revision:
-- Applies the target revision's manifest via Server-Side Apply.
-- Writes a new revision Secret following standard Helm conventions, maintaining bidirectional compatibility with the official `helm` CLI.
-
-### 4. Safe Uninstall
-Uninstalling a release enumerates all objects created by the chart before deleting them and cleaning up the release's revision Secrets.
+The bundled [local metrics chart](./metrics#optional-stack-on-local-kind) follows the same review flow.

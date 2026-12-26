@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 import styles from "./ActionList.module.css";
+import { KIND_META } from "../../lib/kinds";
 import { kubectlCommand } from "../../lib/kubectl";
 import { KubectlPreview } from "./KubectlPreview";
 import type { KindId, Row } from "../../providers/types";
@@ -19,10 +20,9 @@ interface PortForwardFormProps {
 /** A sensible default port: the service's first, else the usual HTTP guess. */
 function defaultPort(row: Row, kind: KindId): number {
   if (kind === "services") {
-    for (const cell of row.cells) {
-      const m = /(\d{2,5})/.exec(cell.text);
-      if (m) return Number(m[1]);
-    }
+    const ports = row.cells[KIND_META.services.columns.indexOf("PORTS")]?.text ?? "";
+    const firstTcpPort = /(?:^|,\s*)(\d{1,5})\/TCP\b/.exec(ports)?.[1];
+    if (firstTcpPort) return Number(firstTcpPort);
   }
   return 8080;
 }
@@ -40,6 +40,7 @@ export function PortForwardForm({ kind, row, busy, onCancel, onForward }: PortFo
           type="number"
           min={1}
           max={65535}
+          aria-label={kind === "services" ? "Service port" : "Pod port"}
           value={port}
           onChange={(e) => setPort(Number(e.target.value))}
           style={{
@@ -59,7 +60,7 @@ export function PortForwardForm({ kind, row, busy, onCancel, onForward }: PortFo
           <button
             type="button"
             className={styles.applyBtn}
-            disabled={busy}
+            disabled={busy || !Number.isInteger(port) || port < 1 || port > 65535}
             onClick={() => onForward(port)}
           >
             Forward

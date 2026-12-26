@@ -1,485 +1,611 @@
-# k7s — Backlog (v4)
+# k7s — Backlog
 
-Open work first, shipped work at the bottom. Detailed per-item records —
-verification notes, design decisions, corrections — live in the git log; the
-completed section here is an index, not the archive.
+The one backlog. It merges backlogs v4–v7, which are archived unchanged in
+[docs/legacy/](docs/legacy/) (`backlog-v4.md` was the old `backlog.md`). Open
+work comes first, then work that is built but not yet accepted, then an index
+of shipped work. Full specs, implementation reports and verification notes for
+shipped items are in the legacy files and the git log. This file indexes them;
+it does not repeat them.
 
-Conventions (see [tasks.md](tasks.md)): each open item is self-contained with
-**Do**/**Accept**; the DoD is clippy `-D warnings` + `cargo test` + `tsc` +
-`vitest` + live or demo verification; colors come from tokens only. Backend
-patterns: commands for one-shots, events for streams, abortable tasks
-registered in [ClientManager](src-tauri/src/kube/manager.rs); lazy per-object
-work follows the CRD-watcher / node-scraper shape (start on open, stop on
-leave, counted in watch-status). References to other objects are links, and a
-reference that doesn't resolve says so (`ref_cell`) rather than linking to a
-404.
-
-### What the test cluster can and can't verify (updated 2026-07-19)
-
-- **Only `freya` is Ready.** `leo` and `mars` are NotReady (offline since
-  2026-07-03 / 2026-07-14), so anything per-node is verifiable on one node.
-- **metrics-server is broken (503)** — `metrics.k8s.io` items degrade to demo
-  verification, honestly noted.
-- **Prometheus works now.** The scrape config was converted to `role: node`
-  service discovery (2026-07-18) after its static targets pointed at a
-  decommissioned IP; `node_*` and cadvisor series are landing. Retention is
-  24h, so history is shallow.
-- Deployments are mostly single-replica; multi-pod acceptance uses the app's
-  own Scale action to make a second pod, then scales back.
-- Standing defects that make *great* test fixtures: `wiki/wiki-…-djpwx` in
-  CrashLoopBackOff (3300+ restarts), a pod stuck Terminating, `wiki-postgres`
-  Pending, recurring FailedMount warnings in `cb8`. Chatty log fixture:
-  `argocd/argocd-application-controller-0` (13k+ lines).
+Item numbers keep running from the legacy files. The next new item is **B97**.
 
 ---
 
-## P0 — highest priority
+## Conventions
 
-### B30 — CRD printer columns
-*Why: custom kinds show NAME / NAMESPACE / AGE, which wastes the whole point
-of B15 on CRDs like Argo's. The CRD declares its own columns
-(`additionalPrinterColumns` with JSONPath) and we already fetch the full CRD
-at discovery and throw that part away. Verified on freya: the Application CRD
-declares Sync Status and Health Status, live apps read Synced/Progressing and
-Synced/Healthy.*
+- **Item shape.** Each open item stands on its own, with a *Why*, a **Do** and
+  an **Accept**. A checked box means someone saw the acceptance pass. Code
+  existing is not enough to check it.
+- **Definition of done.** `cargo clippy --all-targets -- -D warnings`,
+  `cargo test`, `npm run typecheck`, vitest, plus live or demo verification
+  sized to the change. `dev/verify.sh` runs the whole gate. New UI colors come
+  from design tokens only.
+- **Backend patterns.** Commands handle one-shots and events handle streams.
+  Abortable tasks are registered in the cid-keyed
+  [ClientManager](crates/k7s-core/src/kube/manager.rs). Lazy per-object work follows
+  the CRD-watcher / node-scraper shape: start on open, stop on leave, counted
+  in watch-status.
+- **References.** A reference to another object is a link. If the reference
+  doesn't resolve, the cell says so (`ref_cell`) instead of linking to a 404.
+- **Local-first.** Development and acceptance use local Kubernetes only: `kind`
+  first (`dev/cluster/up.sh`), k3d or minikube when a second implementation
+  helps. Cloud work (B74-C) is deferred and never blocks 1.0.
+- **Versioning.** A minor version (0.x) advances once per release-map row
+  below. A patch is a bug fix. See [CHANGELOG.md](CHANGELOG.md).
 
-**Do:** Extend [discovery.rs](src-tauri/src/kube/discovery.rs) to carry each
-kind's printer columns (name, type, jsonPath; skip `priority > 0` — kubectl
-hides those without `-o wide` too). Implement a deliberately small JSONPath
-subset in a new `jsonpath.rs`: dotted field access plus `[n]` array index over
-`serde_json::Value` — that covers every column freya's 44 CRDs declare;
-anything it can't evaluate renders "—" rather than guessing. `map_dynamic`
-appends evaluated columns between NAMESPACE and AGE; `date`-typed columns
-render through the age cell; tone stays secondary (v1 takes no colour opinions
-on arbitrary CRDs). Frontend: `kindMeta` for a custom kind builds its columns
-from the discovered metadata.
+### Test fixtures
 
-**Accept:**
-- [ ] Argo Applications on freya show SYNC STATUS and HEALTH STATUS live,
-      matching `kubectl get applications -n argocd` exactly. *(needs a live
-      freya check — `cargo run --example crd_check` prints the evaluated cells)*
-- [x] Kinds with no printer columns keep the generic set; an unevaluable
-      jsonPath shows "—" and logs once.
-- [x] The JSONPath subset is unit-tested against the exact expressions on
-      freya's CRDs, plus array-index and missing-field cases.
+- **kind fixture** (`dev/cluster/`) is the acceptance target. Its manifests
+  cover HPA, PDB, NetworkPolicy, ResourceQuota, admission policies, legacy
+  workloads, scheduling and coordination kinds, and a Helm chart
+  (`dev/cluster/charts/fixture-app`, `dev/cluster/helm-fixture.sh`). The live
+  harnesses in `src-tauri/examples/*_check.rs` discover their own fixtures and
+  skip with a message when one is missing. The manifested runner runs them in
+  CI.
+- **freya** (the original home cluster) appears in many older acceptance
+  notes. As of 2026-07-19 only `freya` was Ready and metrics-server returned
+  503. Prometheus worked with 24h retention. Its standing defects (a
+  crash-looper, a stuck Terminating pod, a Pending postgres, recurring
+  FailedMount warnings) made good fixtures. New acceptance criteria name kind,
+  not freya.
 
-### B31 — Workload logs (stern-style)
-*Why: "why is this Deployment misbehaving" means reading all its pods' logs
-interleaved, not opening pods one at a time. B7 already interleaves containers
-within a pod; this is the same idea one level up.*
+---
 
-**Do:** Backend: `start_workload_logs(kind, ns, name)` resolves the workload's
-selector, starts one log pump per matching pod, and multiplexes into a single
-stream id; lines carry a `pod` field the way B7 lines carry `container`. Pod
-set re-resolves on a slow tick (~15s) so scale-ups join and gone pods drop;
-the bundle registers as *one* manager entry (one watch-count unit, one abort).
-Frontend: Deployments/STS/DS gain the Logs tab; the line prefix shows a short
-pod suffix tinted with the per-source palette.
+## Where it stands
 
-**Accept:**
-- [ ] Scale a freya Deployment to 2 via the app's own Scale action: both pods'
-      lines interleave with distinct prefixes; scale back and the second
-      prefix stops within a tick. *(all three need a live freya check —
-      implementation is in)*
-- [ ] Search/timestamps/follow/save (B29) work unchanged on workload streams.
-- [ ] Closing the tab tears down every per-pod pump (watch-status returns to
-      baseline — the same proof B15 uses).
+**Released:** v0.6.0 (2026-08-18), tagged after everything through B89.
+The tag includes multi-cluster, overview and Problems,
+delta-driven tables for 10k-object clusters, typed failure states and watcher
+health, kubectl terminal, Helm rollback/uninstall, kind CI and packaged e2e,
+an accessibility pass, saved views, table controls with CSV export, the
+metadata editor with kubectl previews and RBAC-gated actions, and the
+port-forward manager. A Nextra docs wiki (`wiki/`, deployed to Pages) exists.
 
-### B44 — Pod CPU/MEM sparklines from Prometheus
-*Why: the deferred half of B38. The cadvisor series are landing (145 of them
-on freya) since the scrape fix — the data exists; this is a UI surface, not
-plumbing.*
+**Release map (from v7, updated):**
 
-**Do:** Reuse `promql.rs`: `pod_history(ns, pod)` over
-`container_cpu_usage_seconds_total` / `container_memory_working_set_bytes`
-summed per pod (cadvisor's `node` label keys the join). Render small
-sparklines in the pod detail header (or a Metrics section of Properties) —
-not per-row in the table, which would fire hundreds of range queries. Same
-degrade rule as B38: no Prometheus → no sparklines, nothing surfaced as an
-error.
+| Release | Theme | Status |
+|---|---|---|
+| v0.6 | Honest under failure: B82, B74-L, B83, B84 | In the 0.6.0 tag. Hardware acceptance still open ([P0](#p0--release-acceptance-lane)) |
+| v0.7 | Daily operator workflow: B60, B87, B88, B89 | In the 0.6.0 tag. Real-app acceptance passed with follow-up fixes |
+| v0.8 | Kubernetes catalog parity: B90, B91, B92 | Verified locally |
+| v0.9 | Deploy and customize: B93, B94, B95, B85 | Verified locally |
+| v1.0 | Proven launch: B86, support matrix, two green RCs | Docs and CI changes verified locally. Release acceptance open |
 
-**Accept:**
-- [ ] A freya pod shows CPU/MEM sparklines with plausible values (cross-check
-      one against `kubectl top pod` when metrics-server is fixed, else against
-      Prometheus directly). *(needs a live freya check — implementation is in)*
-- [ ] A cluster without Prometheus renders the panel exactly as today.
-- [x] Opening a pod fires a bounded number of queries (≤2 range queries), and
-      closing cancels any in flight.
+**Lens parity gaps that remain:** Signed macOS builds (B70) and
+real-host proof on Windows and Linux (B71). Cloud discovery/SSO, Teamwork,
+Cluster Connect, hosted clusters and AI are out of scope for 1.0 by choice.
 
-## P1 — next
+---
 
-### B32 — Problems view
-*Why: the data to answer "is anything wrong?" is already streaming into the
-store — it's just scattered across six kinds. freya demonstrates today: two
-NotReady nodes, a CrashLoopBackOff, a stuck Terminating, a long Pending,
-recurring FailedMount warnings.*
+## P0 — Release acceptance lane
 
-**Do:** A `problems` pseudo-kind at the top of the Cluster group
-(frontend-only aggregation, like the namespace pod counts — no new watchers).
-Sources, each with a one-line reason: NotReady/unschedulable nodes; pods with
-err tone, Pending or Terminating beyond a threshold; degraded workloads
-(ready < desired); failed Jobs; Warning events. Columns: SEVERITY, KIND,
-OBJECT, REASON, AGE — red before amber, then newest. Rows navigate to the
-object (the B28/B33 jump). Sidebar count badge toned by worst severity; zero
-problems renders a deliberately quiet "nothing wrong" state.
+Run alongside feature work. Never label implementation as acceptance.
 
-**Accept:**
-- [ ] freya today lists: leo + mars NotReady, the wiki crash-looper, the stuck
-      Terminating pod, the Pending postgres, cb8's FailedMount warnings — each
-      with a legible reason, worst first. *(needs a live freya check — the
-      demo data mirrors this story and is covered by tests)*
-- [ ] Clicking a problem lands on the object with the detail panel open.
-- [x] The derivation is a pure function over store rows with vitest cases per
-      source (including "healthy cluster → empty").
+- [ ] **B70 — Signed & notarised macOS.** Blocked on an Apple Developer ID.
+      Add `APPLE_CERTIFICATE`/`APPLE_ID` secrets. Ship an arm64 + x86_64 (or
+      universal, decided by measured size) artifact. Notarisation failures
+      fail the build. `spctl -a -vv` reports accepted. Until then, release
+      notes say "unsigned". Verified that the v0.6.0 notes disclose this and
+      that the repository has no Apple signing secrets (2026-12-26).
+- [ ] **B71 — Windows & Linux, real hosts.** Downloaded artifacts pass the
+      `docs/verification.md` QA checklist on real Windows 11 and Ubuntu 24.04
+      against kind. CI first-paint probes become required once they're stable.
+- [ ] **B72 — Auto-update end to end.** A published, signed N→N+1 update
+      succeeds on every update-capable package and rejects a modified
+      artifact. An airgapped machine degrades to silence. The v0.6.0 release
+      has no updater manifest or signatures, and the repository has no updater
+      signing secret (2026-12-26).
+- [x] **B73 — Diagnostics.** A bundle exported from a kind session passes the
+      documented leak scan (no kubeconfig, tokens, secret values or server
+      URLs). It carries useful B74-L watcher/error state. With crash reporting
+      off, a proxy capture shows zero calls to the reporting endpoint.
+      On 2026-12-26 the macOS app exported a clean kind v1.35.0 bundle with 41
+      watcher states. A proxy capture from the Ubuntu app saw no crash-report
+      requests with consent off and one controlled request with consent on.
+- [ ] **B84 hardware half.** VoiceOver (macOS) and NVDA (Windows) complete the
+      scripted core flow in `docs/verification.md`. WebKit checked contrast in
+      both palettes across five core views in the rebuilt Ubuntu Tauri app on
+      2026-12-26. Axe and the computed-color follow-up found zero failures.
 
-### B34b — Rollout undo
-*Why: restart shipped (B34); its safety net didn't. The Deployment properties
-panel already shows the ReplicaSet revision history this needs.*
+## Awaiting acceptance
 
-**Do:** `undo_rollout(ns, name, revision)` copies the target ReplicaSet's pod
-template back onto the Deployment (revisions from the same owner-uid +
-revision-annotation logic properties.rs already has). Frontend: "Roll back to
-revision N…" per-row in the properties ReplicaSets table for non-current
-revisions, with a red confirm naming the revision.
+These entries track live results and remaining acceptance checks. Specs and
+implementation reports live in the legacy file named for each row.
 
-**Accept:**
-- [x] Unit test pins the template-copy (fixture Deployment + two RS revisions
-      → patch equals the old template).
-- [ ] Live, against a scratch Deployment (B36's create, or kubectl-made):
-      restart cycles a new RS revision; undo returns to the prior template.
-      *(needs a live cluster check)*
-- [x] Rows for the *current* revision don't offer the action.
+| Item | Left to demonstrate | Spec |
+|---|---|---|
+| B83 e2e/CI | Verified locally on 2026-12-26: 23 kind harnesses passed with two fixture skips, the eight-step Ubuntu 24.04 packaged path passed with outage recovery, and a deliberately broken YAML tab route failed the component test. Hosted CI teardown and seven days below 5% flake remain open. | v7 |
+| B30 CRD printer columns | Verified on 2026-12-26: the Tauri Application table matched `kubectl get` on kind for Sync Status and Health Status (OutOfSync/Progressing and Synced/Healthy). Packaged GPUI displayed the OutOfSync/Progressing printer cells. The original freya check is still open. | v4 |
+| B31 workload logs | Verified on Tauri and GPUI against kind on 2026-12-26. Scaling from 1 to 2 added a tagged source and scaling back left the surviving Pod streaming. Search and pause/resume worked. Both exports contained the two Pod/container headings and startup lines outside the visible tail. Closing returned the stream count to baseline. | v4 |
+| B44 / B58 pod sparklines | Verified on packaged GPUI and Tauri against Prometheus on kind on 2026-12-26. The 500m-limit Pod turned red above 95%, with a solid limit and dashed request. Near-limit usage turned amber, and the unlimited Pod had no reference lines. In Tauri, 442m and 403m matched Prometheus, and a cluster without Prometheus showed the ordinary Pod details. The original freya comparison remains open. | v4, v5 |
+| B32 problems | Verified on kind on 2026-12-26: both Tauri and GPUI ranked errors ahead of warnings and opened the failing Pod from its Problems row. | v4 |
+| B34b rollout undo | Verified on Tauri and packaged GPUI against kind on 2026-12-26. Restart created revision 2. Undo reused the original ReplicaSet as revision 3. The restored Pod template matched the original, including the absence of the restart annotation. | v4 |
+| B36 / B37 / B48 | Verified on Tauri against kind on 2026-12-26. YAML preview and create produced a ConfigMap and a ready Deployment. The clipboard matched kubectl's decoded synthetic Secret. The value and a synthetic TLS private key were absent from 92 events across nine channels, both YAML responses and the inspected webview text. The expired TLS fixture's subject, issuer, SANs and validity matched OpenSSL, and expiry appeared red. Packaged GPUI left the cluster unchanged during dry run, opened the new ConfigMap after create, and rendered the same expired certificate. The GPUI system clipboard still needs an interactive check. | v4 |
+| B47 batch verbs | Verified on Tauri against kind on 2026-12-26: a one-minute CronJob produced no further scheduled run while suspended across a full minute, and its action menu offered Resume. Run now produced a successful Job with no owner. Packaged GPUI suspended and resumed the CronJob fixture, launched a successful Job with no owner, and replaced the failed Job through Retry. | v4 |
+| B50 notifications | Verified on Tauri against kind on 2026-12-26. The desktop service received zero notifications for the focused Pod and one for the background Pod after two restarts and three additional Warning events. A recurrence after a focused failure stays in cooldown. Tauri opens the latest alert on the next window focus. GPUI handles the notification action directly. The original freya run and physical notification click remain open. | v4 |
+| B54 Diff | Verified on Tauri on 2026-12-26. The Deployment diff identified the same label drift as `kubectl diff` and a ConfigMap with no apply baseline showed the empty state. GPUI separately passed live ConfigMap and redacted Secret diff checks. | v5 |
+| B55 Topology | Verified on Tauri on 2026-12-26. The kind graph showed Deployment, ReplicaSets, Pod, Service and Ingress in both palettes. Clicking the Service node opened its inspector. Packaged GPUI rendered the same graph and resolved its Service link. | v5 |
+| B56 Bookmarks | Verified on Tauri on 2026-12-26. Bookmarking a kind Pod added an entry to the sidebar. The entry reopened its inspector after navigating to Deployments. Packaged GPUI saved a Pod bookmark in the shared preferences and reopened the Pod. | v5 |
+| B57 Event timeline | Verified on Tauri on 2026-12-26. A crash-looping kind Pod showed BackOff and Started markers. The tooltip showed the event details, zoom-out returned to the original view after panning, and switching back to cards restored the 310px scroll position. Packaged GPUI rendered 29 live and fixture events and passed injected window input checks for pointer-anchored wheel zoom, drag to pan, and zoom back to the full timeline. | v5 |
 
-### B45 — Discovery-based live harnesses
-*Why: six of the `examples/*_check.rs` harnesses hardcode freya's namespaces
-and pod names; the four written later (`storage_check`,
-`related_links_check`, `helm_props_check`, `promql_check`) discover their own
-fixtures and run anywhere. Now that the repo is public, the harnesses are the
-project's proof-of-honesty — they should run on any cluster, including a
-fresh kind cluster.*
+---
 
-**Do:** Convert `live_check`, `crd_check`, `properties_check`, `logs_check`,
-`helm_check`, `svc_forward_check` to discover fixtures (highest-restart pod
-for crash-loop cases, any pod with volumes, any Helm release, etc.), degrading
-to a skip-with-message when a cluster has no suitable fixture rather than
-failing. Document the pattern in the README's verification section.
+## In progress — native front end
 
-**Accept:**
-- [x] Every harness runs green against freya with no edits.
-- [x] Every harness runs against the kind fixture cluster (`dev/cluster/up.sh`)
-      and either passes or prints an explicit "no fixture for X, skipping".
-- [x] No harness names a namespace or pod that isn't discovered at runtime.
+### B96 — GPUI front end *(cluster views, terminals, logs, row actions, YAML and settings landed)*
 
-### B46 — The remaining reference gaps
-*Why: the audit trail from B40–B43. What's left is small and enumerable, and
-each is the same defect the PV column was: the app knows a relationship and
-doesn't show or link it.*
+Replace the Tauri/React webview with a native GPUI app, styled with the
+xxplorer Dark design system. It runs side by side with the Tauri app until it
+reaches parity; then Tauri and React retire.
 
-**Do:** Three ungathered references: **imagePullSecrets** and **env/envFrom**
-ConfigMap/Secret refs on the pod panel (existence-checked via `ref_cell`,
-like volume sources); **Helm release → installed objects** — the manifest is
-already decoded, so parse kind/name pairs out of it and render an "Objects"
-table on the release panel, linking the kinds we list. Plus properties
-gatherers for the storage kinds: a **PVC panel** showing which pods mount it
-(reverse of the pod's Storage table), its volume, class and events; a **PV
-panel** showing its claim and reclaim state; **ReplicaSet panel** showing its
-pods and owner Deployment.
+**Landed.** The Kubernetes backend moved out of `src-tauri` into
+`crates/k7s-core`, which emits through an `Events` sink instead of a Tauri
+`AppHandle`. `connect` and `get_yaml` became `kube::session` and
+`kube::objects`. Both front ends use the crate. `crates/k7s-gpui` has:
 
-**Accept:**
-- [x] A pod using a private registry shows its pull secret as a link; an env
-      var sourced from a ConfigMap links to it.
-- [x] freya's `traefik` release lists the objects it installed, each a link
-      when the kind is listed.
-- [x] A PVC panel answers "who mounts this" — verified against
-      `wiki-postgres-data` → the postgres pod.
-- [x] `related_links_check` extended to walk the new panels; all links resolve.
+- the vendored Dark tokens, fonts and icons
+- the canvas, sidebar and panel layout
+- the cluster switcher
+- kind navigation with live counts, watcher-health dots, lazy CRD watchers,
+  and unsupported kinds hidden
+- the breadcrumb toolbar, namespace menu and filter field
+- the virtualised, sortable table
+- the detail pane (Overview and YAML)
+- the status bar
+- `K7S_DEMO` replay of the mock provider (`dev/gpui/demo-events.mjs`) and
+  `--features snapshot` PNG capture, for checks without a cluster
 
-## P2 — later
+**Verified on 2026-12-26:** The native Mac app showed kind's allocatable
+capacity, matched kubectl's 4 CPU and 5,910.3 MiB reading, and counted recent
+Warning events. Problems sorted errors before warnings and opened the selected
+crash-looping Pod. The Pod Logs tab streamed the selected gateway container,
+filtered matching and nonmatching text, and retrieved a previous container's
+synthetic line. GPUI had 13 passing tests and clean Clippy.
 
-### B36 — Create from YAML  *(the dry-run diff half shipped — see below)*
-**Do:** A "+ Create" affordance (topbar or ⌘K action): paste/edit a manifest
-in the CodeMirror editor, `create` it via the dynamic API (kind/ns parsed from
-the manifest). **Accept:** creating a scratch ConfigMap and a Deployment works,
-which also gives B34b its live fixture; the dry-run preview shipped below
-applies to the create path too. *(dry-run applies — `create_resource` runs the
-manifest past the server before writing; the live create is the check)*
+The native Pod shell executed a command in the selected fixture container,
+reported the measured PTY dimensions to `stty`, recalled shell history, and
+closed with the inspector. The local terminal returned the viewed kind
+context and listed the same fixture Pod. Closing with Cmd+T removed the
+session's temporary kubeconfig.
 
-### B37 — Secret values: copy without display
-**Do:** The app's stance is that Secret values never render — but *using* a
-secret is legitimate. Per key in a Secret's detail: a "copy value" button
-whose command decodes and writes the value to the clipboard **in Rust**
-(`tauri-plugin-clipboard-manager`), so the plaintext never enters the
-webview/DOM; UI shows only a "copied ✓" flash. **Accept:** pasted value
-matches `kubectl get secret … | base64 -d`; the value never appears in Tauri
-event traffic; YAML/table remain redacted. *(decode pinned by unit tests; the
-clipboard write itself is the live check)*
+The native Deployment Logs tab interleaved both replica sources on kind.
+After scale-down, new lines came only from the surviving Pod. Search,
+pause/resume and the time window worked, and closing the inspector returned
+the stream count to baseline. The native save dialog exported a 717-line
+workload file with both Pod/container headings and both startup lines beyond
+the live tail. The previous Pod export contained the exact fixture line.
+All 14 GPUI tests and Clippy passed.
 
-### B47 — CronJob and Job verbs
-*Why: the workload verbs shipped (scale, restart, drain) skip the batch kinds
-entirely, and both of their missing verbs are things kubectl makes annoyingly
-manual.*
+The native row actions scaled the test Deployment from one to two ready
+replicas, created rollout revision 4, and removed the disposable ConfigMap.
+The Service forward resolved port 8080 to the fixture's Pod, served the
+expected HTTP response on loopback, and closed the listener on Stop. On an
+isolated synthetic node, the drain preview counted one Pod, the drain
+evicted it, and uncordon cleared the scheduling flag.
 
-**Do:** **Suspend/resume** a CronJob (patch `spec.suspend`, status shown in
-the table with a muted "suspended" tone); **Run now** (create a Job from the
-CronJob's jobTemplate with a `manual-` name prefix, the exact mechanic of
-`kubectl create job --from=cronjob/x`); **Retry** a failed Job (delete +
-recreate from its own spec, minus controller-owned fields). All through the
-actions menu with the usual confirm. **Accept:** suspending freya's cronjobs
-stops schedule-time Jobs appearing; Run now produces a Job that runs to
-completion and is visibly owned by nothing (so it's deletable); unit tests pin
-the jobTemplate copy (immutable fields stripped). *(the two live checks need a
-cluster — the copy/mechanics are pinned by unit tests)*
+Native YAML edit previewed the server-side change from the original ConfigMap
+value without persisting it. Apply saved the reviewed value, and Diff compared
+it with the last-applied configuration. A concurrent update produced a conflict
+and preserved both the saved object and the unsaved draft. The Secret YAML and
+Diff views masked a synthetic value stored through client-side apply, including
+its copy in the last-applied annotation. The watcher row has a regression test
+for the same redaction.
 
-### B48 — TLS certificate inspection
-*Why: `kubernetes.io/tls` Secrets hold certs whose expiry is the thing that
-takes sites down, and the app deliberately never shows secret values — but a
-cert's metadata (subject, SANs, issuer, notAfter) isn't secret.*
+GPUI and Tauri share a preferences file for the log buffer, timestamps, poll
+intervals, default namespace and shell command. The native GPUI form rejected
+an out-of-range buffer size. Tauri read the size, interval, namespace and shell
+saved in GPUI, and the open GPUI app picked up a later Tauri buffer edit when
+Settings reopened. The theme and an unknown preference survived both edits.
+Store coverage checks that the first Tauri connection preserves restored
+navigation, namespace and timestamps. The rebuilt Tauri app reopened on the
+saved ConfigMaps view and namespace, and navigation left timestamps disabled.
 
-**Do:** For `kubernetes.io/tls` Secrets, a Properties section parsing the
-public cert **in Rust** (the private key is never touched): subject, SANs,
-issuer, valid-from/notAfter — notAfter toned amber under 30 days, red when
-expired. The Ingress TLS table inherits the tone on its SECRET link, so an
-expiring cert is visible from the routing side. **Accept:** a live TLS secret
-shows correct fields vs `openssl x509 -text`; an expired fixture cert reads
-red; the private key never appears in any payload (grep the event traffic, the
-B37 proof). *(parser pinned by tests; the live `openssl` cross-check is the
-check)*
+The native kubeconfig picker rejected a malformed file and imported an isolated
+kind context. Both clusters stayed connected while switching restored beta's
+ConfigMaps filter and the main cluster's Deployments view independently. A
+terminal opened with the imported context, started the configured shell and
+returned the expected node. Relaunch reconnected to the saved import. The
+shared import test covers collisions with both default and imported contexts.
+`dev/verify.sh` passed with 505 frontend, 14 Tauri, 239 core and 14 GPUI tests.
 
-### B49 — RBAC: who can do what
-*Why: 16 Roles / 83 ClusterRoles / 86 bindings on freya and the app shows none
-of it. The interesting question isn't listing them — it's the chain: this
-ServiceAccount → these bindings → these rules.*
+Cmd+K and the colon shortcut open the native command palette. Arrow keys
+select results, Enter runs them, and Escape keeps the underlying inspector
+open. On kind, the palette switched clusters, found a ConfigMap by a scoped
+namespace query and opened its inspector, launched Settings, and showed
+feedback for an empty search result. A colon typed in the table filter
+remained text. GPUI passed 15 tests and Clippy.
 
-**Do:** Tables for Roles/ClusterRoles/RoleBindings/ClusterRoleBindings (an
-Access nav group; move ServiceAccounts there). The ServiceAccount panel gains
-the resolved chain: bindings naming it, each linking to its role, with the
-role's rules rendered as a compact verb×resource table. **Accept:** freya's
-`prometheus` SA shows the `panoptes-prometheus` binding → ClusterRole with
-`nodes/metrics` + `nodes/proxy` — the exact chain debugged by hand during the
-Prometheus fix; binding subjects that reference absent SAs render with the
-`ref_cell` not-found treatment. *(chain verified live on freya — 82 links,
-0 broken)*
+Cargo Packager produced a side-by-side macOS preview. The packaged app opened
+a fresh ConfigMap on kind, received its watcher delta, loaded the updated YAML
+and rendered a frame. The harness removed the fixture namespace. A separate
+macOS fixture rejected a modified updater payload, installed the signed
+0.6.1 bundle over 0.6.0, and recognized the installed version as current.
 
-### B50 — Warning notifications
-*Why: the app knows about CrashLoopBackOff the moment it happens; the person
-running it finds out when they next look. Desktop notifications are the point
-of being a native app.*
+The packaged GPUI app previewed YAML against the API server and opened the
+created ConfigMap when its watch row arrived. It displayed CRD printer columns
+and the expired TLS certificate's subject, issuer, SANs and validity on kind.
+CronJob suspend, resume and run now reached the API server. The manual Job
+succeeded with no owner, and Retry replaced a failed Job with a new run.
+The Deployment rollback action offered historical revisions. Restoring
+revision 1 reused its ReplicaSet as revision 3 with the original Pod template.
+The local gate passed 515 frontend, 14 Tauri, 245 core and 17 GPUI tests.
 
-**Do:** Opt-in (Settings, default off): native notifications via
-`tauri-plugin-notification` for *transitions into* a problem state (B32's
-derivation reused — new Warning event burst, pod entering err tone, node going
-NotReady). Debounced per object (one notification per object per cooldown,
-not per event), never while the window is focused. Clicking the notification
-focuses the window and jumps to the object. **Accept:** killing a pod's
-process on freya notifies once within a poll tick; a crash-looper doesn't
-re-notify every restart within the cooldown; focused-window activity produces
-nothing. *(the transition/cooldown rule is unit-pinned; the two live checks
-need the running app against a real cluster)*
+The native CI workflow builds the macOS app, Linux AppImage, and Windows NSIS
+installer. It stages a separate GPUI updater manifest for a signed tag and
+runs the packaged kind smoke on Linux. The Linux arm64 snapshot target and its
+tests compiled in a local Debian container. The full local verification script
+passed, and the signed macOS update fixture passed separately. Hosted package
+runs, release signing and a published update remain open under B70–B72 and B83.
 
-### B51 — Publishing hygiene
-**Do:** Pick and add a LICENSE (the repo is public and currently
-all-rights-reserved by default); a README screenshot from demo mode; CI
-(GitHub Actions: clippy + cargo test + tsc + vitest on push — the B25 release
-pipeline exists but nothing runs the test gate on the public repo).
-**Accept:** fresh clone shows license + screenshot on the landing page; a PR
-that fails clippy is red.
+**Acceptance.** Each phase passes `dev/verify.sh`. Before Tauri retires,
+every row of the "Awaiting acceptance" table is checked again on the GPUI
+build against the kind fixture.
 
-## Parking lot (one-liners, not yet worth a number)
+---
 
-- **App auto-update** — tauri-updater riding the B25 release pipeline; wants a
-  signing identity first.
-- **RBAC-aware actions** — `SelfSubjectAccessReview` to grey out verbs the
-  user can't perform instead of failing on click (pairs with B49).
-- **Watch staleness badge** — a watcher stuck in backoff currently degrades
-  silently; surface per-kind staleness in the table header.
-- **Copy as kubectl** — per-row "copy kubectl command" for handing to people
-  without k7s.
-- **Multi-cluster windows** — one connection per window via Tauri
-  multi-window; the ClientManager-per-window boundary already almost allows it.
-- **NetworkPolicies** — 7 on freya; a table is easy, but the *useful* version
-  (which policies select this pod, in the pod panel) is a selector-matching
-  join worth designing properly.
-- **Persistent port-forwards** — forwards die with the app; remember and
-  re-establish them on reconnect (prefs already persist imports).
+## P1 — v0.8: Kubernetes catalog parity
+
+---
+
+## P2 — v0.9: deploy and customize
+
+All v0.9 implementation stories are verified locally. See Completed below.
+
+---
+
+## P3 — v1.0: launch
+
+### B86 — Documentation and launch gate
+*Why: professional products have docs beyond a README, and an adoption path
+that isn't "clone the repo". This item wraps everything above and ships last.*
+
+**Implemented and verified locally (2026-12-26):** The Nextra wiki covers
+the published preview installers, platform evidence, kind, permissions,
+metrics, Helm, extension authoring, privacy, and comparison with Lens.
+Keyboard bindings, error messages, recovery hints, the resource catalog, and
+test counts generate from source or test output. The docs workflow checks the
+references, regenerates 17 screenshots and builds the static export. Issue and
+PR templates and the contribution guide are in the repository. RC tags run
+packaged e2e, and the live-harness job fails on a nonzero runner exit.
+
+**Remaining:** The docs workflow needs a hosted run. GitHub Discussions is
+disabled in the repository and needs a maintainer's decision. The release gates
+below still need signed artifacts, clean-host proof, and two accepted RCs.
+
+**1.0 gate:**
+- [ ] B83, B84, B87–B94 and B85 are complete, or explicitly removed from 1.0
+      scope with release-note rationale.
+- [ ] Signed artifacts and updates meet the published OS support matrix,
+      except any platform explicitly labelled preview.
+- [ ] Kind e2e is green for two consecutive release candidates, with zero
+      live-harness failures and zero serious/critical accessibility findings.
+- [ ] Docs and screenshots are generated and checked in CI. Test and kind
+      counts are generated, not hand-maintained. Every install path is tested
+      from its own docs page on a clean machine.
+
+---
+
+## Later — differentiators
+
+Useful and locally testable. None of these should jump ahead of reliability,
+e2e, accessibility, core workflows or Helm.
+
+### B59 — Log pattern detection & anomaly highlighting
+**Do:** An incremental Rust log-template analyzer. It replaces numbers, UUIDs,
+IPs and timestamps with placeholders, counts template frequency, and flags
+lines whose template appears ≤3 times in the window. Flagged lines get a
+left-border accent and an "Anomalies only" toggle in the log toolbar. Fold in
+JSON structured-log pretty-printing with collapsible keys.
+**Accept:** in 1000 "health check OK" lines plus 2 stack traces, only the
+traces are highlighted. Overhead is under 5ms per 100 lines. An all-unique
+stream highlights nothing.
+
+**Verified on Tauri on 2026-12-26:** A kind Pod streamed 1,000 health checks
+and two trace lines. Only the traces were highlighted and remained under
+Anomalies only. The structured trace opened and expanded its nested keys.
+The Rust analyzer processed 100 lines in 0.202ms at the 95th percentile in a
+local release benchmark with the pinned dependencies. Unit tests cover
+normalization, an all-unique stream and removal of a common template from the
+window.
+
+### B66 — GitOps drift detection
+**Do:** Read Argo CD Application `.status.resources[]` (and the Flux
+equivalent) to add a SYNC column (Synced / OutOfSync / Unknown) on managed
+objects, plus a link to the managing Application. Clusters without GitOps get
+no column. **Accept:** with Argo CD and Flux fixtures installed in kind, a
+`kubectl edit`-drifted Deployment reads OutOfSync and links to its
+Application.
+
+**Verified on Tauri on 2026-12-26:** Argo CD applied a Deployment on kind.
+After autosync was disabled, scaling it with kubectl produced an OutOfSync
+resource status that appeared in the SYNC column. The inspector link opened
+its Application. Packaged GPUI displayed the same controller status. A real
+Flux Kustomization supplied its inventory and a working manager link. Its
+resource status is Unknown because Flux records inventory and reconciliation
+health without reporting per-object sync.
+
+### B68 — Container image vulnerability summary
+**Do:** When Trivy Operator CRDs (`aquasecurity.github.io`) exist, show each
+container's VulnerabilityReport severity counts next to its image
+(`2C / 5H / 12M / 3L`), red when Critical > 0, linking to the report. Without
+Trivy, nothing changes. **Accept:** verified with Trivy Operator in kind,
+including multi-container pods.
+
+**Verified on Tauri on 2026-12-26:** Trivy Operator scanned both images of a
+kind Pod. The Containers table matched the two real report summaries and
+opened the selected report. A synthetic report showed the critical count in
+red. A cluster without Trivy omitted the column. Packaged GPUI matched both
+operator reports and opened a report from its initially unwatched CRD.
+
+### B65 — Resource cost estimation *(only if users ask)*
+**Do:** Manual per-cluster CPU $/core/hr and memory $/GB/hr. A request-based
+COST column on pods, namespace totals in the selector, and a CPU/memory
+breakdown tooltip, computed on the frontend only. Unconfigured clusters show
+nothing. Cloud price catalogs belong to B74-C.
+
+### Unnumbered candidates
+- **Pending-pod scheduling explainer**: why a pod is Pending, from events,
+  affinity, taints/tolerations, resources, quota and PDB state.
+- **Cross-cluster compare/diff** across already-connected local clusters,
+  including ConfigMap/Secret diff across namespaces.
+- **Ephemeral debug-container injection** (`kubectl debug`-style), with an
+  explicit image/security confirmation.
+
+---
+
+## Deferred — cloud
+
+### B74-C — Cloud authentication and provider discovery
+B74-L built the provider-neutral error and exec-plugin contract, so cloud
+work can plug into a tested interface. Deferred scope:
+- EKS discovery, AWS profiles/roles/SSO and `aws eks get-token`;
+- GKE discovery and `gke-gcloud-auth-plugin`;
+- AKS discovery, Azure subscriptions and `kubelogin`;
+- provider-specific token refresh and real managed-cluster version skew;
+- cloud proxy/VPN/private-endpoint guidance;
+- cloud instance price catalogs;
+- Lens-style hosted clusters, Teamwork/Spaces, Cluster Connect, shared access,
+  identity service and organization policy controls.
+
+This starts only when a maintainer has durable test access and budget for at
+least one managed-cluster matrix. Until then the docs say: "bring a working
+kubeconfig; managed cloud is not in the tested support matrix."
+
+---
+
+## Small hygiene (do in passing)
+
+- [x] Remove the unused `@tauri-apps/plugin-notification` frontend dependency.
+      Notifications fire from Rust.
+- [x] Generate the README resource counts from the catalog and frontend test
+      counts from Vitest output. The docs workflow checks both.
+- [x] Rewrite the README architecture section for cid-keyed `ClientManager`
+      state.
+- [x] Replace the stale automated-suite counts at the top of
+      `docs/verification.md` with generated or date-stamped results.
+- [x] Add CHANGELOG lines for B60, B79, B83, B84 and B87–B89, which shipped
+      in the 0.6.0 tag without entries.
+- [x] ~~`dry_run_yaml` registered twice in `generate_handler!`~~. Fixed.
+- [x] ~~One script for typecheck + vitest + Rust tests + clippy + optional
+      live harnesses~~. Done as `dev/verify.sh`.
+
+## Parking lot
+
+Merged from v4–v7. Ideas since promoted or shipped have been dropped: auto-update
+(B72), RBAC-aware actions (B88), staleness badges (B74-L), copy as kubectl
+(B88), multi-cluster (B76/B77), NetworkPolicies and quotas (B80), persistent
+port-forwards (B89 presets), customizable columns (B87), the plugin system
+(B85).
+
+- **Workspaces**: named groups of clusters above the cluster rail. Wants real
+  multi-cluster usage feedback first.
+- **Terminal multiplexer**: split panes or multiple shells per pod.
+- **Audit log viewer**: stream and filter the API server audit log when an
+  audit policy exists.
+- **Resource dependency validation**: before deleting a ConfigMap/Secret, list
+  the workloads that reference it.
+- **Metrics stack installer**: Lens offers one-click Prometheus. k7s's
+  degrade-gracefully stance may be the better opinion. B95's optional install
+  covers the local case.
+- **i18n**: defer until a real non-English contributor or customer appears.
+  Then it's a large item.
 
 ## Suggested order
 
-B30 → B31 → B44 (P0) → B32 → B34b → B45 → B46 (P1) → B36 → B37 → B47 →
-B48 → B49 → B50 → B51.
-Dependencies: B34b's live fixture wants B36's create (or a kubectl-made
-scratch Deployment); B44 and B50 reuse B32's problem derivation and B38's
-promql plumbing respectively; B49 is where ServiceAccounts move out of Config.
+1. Release-acceptance lane (B70–B73, B84 hardware) in parallel, as credentials
+   and hardware allow.
+2. Real-app acceptance pass for B60/B87/B88/B89, and get B83's nightly e2e to
+   gating.
+3. B90 (finish) → B91 → B92: catalog and relationship parity (v0.8).
+4. B93 → B94 → B95: install, create and metrics workflows (v0.9).
+5. B85, once B87/B90 contracts have settled.
+6. B86, two release candidates, then 1.0.
+
+Dependencies: B90's version gating informs B91. B82's PATH and temp-kubeconfig
+work powers B93. B93's local repo fixture can back B95's optional stack
+install. B87 supplies B85's declarative column engine. B74-L's error taxonomy
+feeds B86's troubleshooting docs. B74-C has no edge into 1.0.
 
 ---
 
 ## Completed
 
-Newest first. One line each — the full records (design decisions, live
-verification, corrections of wrong premises) are in the git log and, for
-B28–B43, in the commit messages of `feat/backlog-qol`.
+Newest first. Full records are in the git log and the legacy files.
+
+### v0.9 — Deploy and customize
+
+- **B85 — Extension system v1.** Local JSON/YAML manifests share the B87 column
+  schema and can group and order kinds, choose icons, and add linked Properties
+  fields. JavaScript tabs run in a worker inside an opaque-origin iframe with a
+  versioned message port. On 2026-12-26 the packaged Mac app rendered the HTTPRoute
+  example and allowed a related Service read. The [capability fixture](e2e/fixtures/extensions/README.md)
+  verified a failed Tauri invocation and denied reads of ungranted, unrelated,
+  and cross-namespace objects. Removing the declarative directory removed its
+  group, column, and field. Settings rejected API 2 and the diagnostic ZIP listed
+  the loaded versions. The [API types](packages/k7s-extension-api) passed a local
+  package dry run.
+- **B95 — Metrics source and local stack settings.** Metrics settings save
+  automatic or tested manual Prometheus selection and Pod/Node visibility per
+  cluster. The optional kind chart previews the full manifest, target namespace,
+  version, and nine resources before Helm changes the cluster. On 2026-12-26
+  the [kind check](src-tauri/examples/metrics_sources_check.rs) returned identical
+  Pod and Node history for both source modes, verified API metrics with a bad
+  source, and confirmed Helm removed cluster-scoped RBAC. The packaged Mac app
+  installed and removed the stack from explicit reviews, switched source modes,
+  surfaced the bad-source error, and hid table metrics while cluster usage stayed live.
+- **B94 — Resource templates and creation history.** The create workspace has
+  bundled YAML templates, typed parameters, import and export, and server dry-run
+  diffs per document. It checks the served API version before creating and saves
+  redacted templates, drafts, and history in the app data directory. On
+  2026-12-26 the packaged Mac app parameterized and created a Deployment and
+  Service, rejected an unsupported API version before writes, and restored an
+  imported template, redacted failed draft, and history after restart. The
+  exported YAML retained its parameter and omitted the fixture Secret value.
+- **B93 — Helm repositories, install, and upgrade.** The workspace runs the
+  selected Helm executable with a single-context temporary kubeconfig and shares
+  Helm's repository and release storage. A server dry run previews the chart
+  and values. Confirmation reuses the archive and rejects a changed revision
+  or kubeconfig. On 2026-12-26 the [loopback fixture](dev/cluster/helm-repo-fixture.sh)
+  passed repository add, refresh, search, and removal, install, upgrade, CLI
+  readback, rollback, and uninstall against Helm 4.3.3. The packaged app
+  previewed and applied two revisions from an authenticated local repository.
+  The repository response, command preview, logs, and exported diagnostic ZIP
+  contained no fixture credentials.
+
+### v0.8 — Kubernetes catalog parity
+
+- **B92 — Applications.** Groups retained resources by namespace and
+  `app.kubernetes.io/instance`, with versions, resource counts, current
+  workload health, topology, and combined logs. A Helm release links to
+  matching applications through labels and live ownership. On 2026-12-26,
+  the packaged Mac app grouped the two instances from the
+  [kind fixture](dev/cluster/applications.yaml), cleared the staging failure
+  after rollout, and exported logs from both prod pods with no staging
+  lines. The Helm detail link opened the matching application graph.
+- **B91 — Gateway API.** Network/Gateway follows the live CRD catalog. Tables
+  show Accepted, Programmed, and ResolvedRefs. Properties and topology resolve
+  classes, gateways, listener attachments, routes, backends, and ReferenceGrants.
+  Verified on 2026-12-26 with eight standard and ten experimental kinds in the
+  [Gateway fixture](dev/cluster/gateway-fixture.sh). The packaged Mac app showed
+  the rejected HTTPRoute, its related grant, and the topology. Removing the CRDs
+  returned the app to Overview and removed the saved route view from search.
+- **B90 — Built-in resource coverage, wave 2.** Scheduling, coordination,
+  network discovery, replication controllers, admission policies and bindings,
+  and discovered VPAs. The kind checks compared supported tables with the live
+  API on 2026-12-26. Properties checks verified Service endpoint links and
+  readiness, Lease holder links, and both VPA container recommendations with
+  the target workload link. The packaged Mac app hid unavailable mutating
+  admission APIs on the default kind cluster. On a beta-enabled cluster it
+  showed the mutating policy and binding tables, highlighted the CEL, and
+  exposed links to the policy and its ConfigMap parameter.
+
+### Backlog v7, v0.7 row: daily operator workflow ([v7](docs/legacy/backlog-v7.md))
+- **B89 — Port-forward manager.** A searchable modal with open-in-browser,
+  stop, edit-port and save-as-preset. Presets are cid-bound with opt-in
+  restart on reconnect. Service restarts re-resolve endpoints.
+  On 2026-12-26, opened the kind Service in Chrome, changed the port, then
+  verified automatic recovery after app restart and a control-plane outage
+  with the Service's pod replaced.
+- **B88 — Metadata editor + transparent mutations** *(absorbs B62, B64)*.
+  JSON Patch label/annotation editing with selector-dependency warnings and a
+  Helm-field guard. A kubectl-equivalent preview in every confirm.
+  SelfSubjectAccessReview-gated actions. Verified restricted actions, the
+  native kubectl preview, and backend refusal of Helm metadata changes against
+  kind on 2026-12-26.
+- **B87 — Table controls, custom columns, CSV** *(absorbs B67)*. Per-`{cid,
+  kind}` hide/reorder/resize, label/annotation/JSONPath columns, and full
+  logical-result CSV export. Verified a macOS CSV save, reordered columns after
+  restart, and pointer-based resizing with width restored in the Ubuntu app
+  on 2026-12-26.
+- **B60 — Saved views.** Kind, namespace, filter (now with `col=value|value`),
+  sort, scope and columns. Built-ins, a toolbar dropdown, ⌘K `view:` items,
+  persisted per cluster. Verified a macOS app restart and ⌘K `view:` restore
+  against kind on 2026-12-26.
+
+### Backlog v7, v0.6 row: honest under failure ([v7](docs/legacy/backlog-v7.md))
+- **B84 — Accessibility & keyboard.** Real buttons, table/tab/dialog
+  semantics, a tokenized focus ring, focus traps, live regions, DOM fallbacks
+  for the canvas views, and zero serious/critical axe findings in both themes.
+  The hardware half is above.
+- **B83 — Component, kind and packaged e2e CI.** RTL interaction tests, a
+  manifested live-harness runner on kind, and a nightly WebDriver e2e. Final
+  acceptance is above.
+- **B74-L — Typed failures & watcher health.** An error envelope (code,
+  message, action, detail), per-kind `starting|live|backoff|forbidden|stopped`,
+  stale clusters that keep their rows, kind/cluster retry, and exec-plugin
+  harnesses.
+- **B82 — Integrated kubectl terminal.** A pty shell bound to the viewed
+  cluster through a 0600 temp kubeconfig, with cluster-badged tabs and orphan
+  sweeps.
+
+### Backlog v6 — the road to a professional Lens alternative ([v6](docs/legacy/backlog-v6.md))
+- **B81 — Helm rollback & uninstall** (phase 1). Interop proven against Helm
+  4.2.3 with `helm_write_check`.
+- **B80 — Kind coverage sweep** *(absorbs B61)*. HPA, PDB, NetworkPolicy,
+  ResourceQuota, LimitRange and webhooks. PDB math in the drain confirm.
+- **B79 — Cluster overview dashboard** *(absorbs B63)*.
+- **B78 — 10k-object scale.** Delta row updates, a resync escape hatch, and
+  no IPC from unviewed background clusters.
+- **B76/B77 — Multi-cluster backend + UI.** A cid-keyed manager and store, a
+  cluster rail, instant switching.
+- **B75 — Security hardening.** A real CSP, minimal capabilities, supply-chain
+  gates, SECURITY.md.
+- **B73 — Diagnostics.** A rotating log file, frontend error forwarding, a
+  redacted export bundle, and opt-in crash reporting.
+- **B72 — Auto-update plumbing.** E2E acceptance is above.
+- **B71 — Windows/Linux builds.** Real-host acceptance is above.
+- **B69 — MIT license, CHANGELOG, `dev/bump.sh` version single-sourcing.**
+  Also closes v4's B51 publishing hygiene, together with the CI that now
+  exists.
+- *B70 (signing) is open, see above. B74 was split into B74-L (done) and B74-C
+  (deferred).*
+
+### Backlog v5 — feature ideas ([v5](docs/legacy/backlog-v5.md))
+- **B54 — Diff tab** (live vs last-applied / managed-fields) · **B55 —
+  Topology graph** · **B56 — Bookmarks** · **B57 — Event timeline** ·
+  **B58 — Usage vs limits overlay**. Live acceptance is above.
+- Absorbed: B61 → B80, B62/B64 → B88, B63 → B79, B67 → B87. B59, B66 and B68
+  passed local acceptance (see Later). B65 requires a user request.
 
 ### M9 — Kubeconfig QR for mk7s
+- **▣** on a cluster-switcher context row exports that context as a
+  standalone kubeconfig and cycles an `MK7S1` QR sequence for the phone app.
 
-- **▣** on a cluster-switcher context row exports that context as a standalone
-  kubeconfig and cycles an `MK7S1` QR sequence. mk7s on a phone scans it
-  (same frames, checksum, paste-import path). Closing the dialog drops the
-  frames; a partial scan on the phone imports nothing.
-
-### Backlog v4 (B39, B52–B53)
-
-- **B39 — Bulk selection & row context menu.** Shift/⌘-click multi-select and a
-  right-click menu. The substance is the shared action model (`lib/actions.ts`):
-  actions as data, so the detail panel and the row menu can't disagree about what
-  a kind allows. Each action declares `bulk` — scale and forward need a parameter,
-  drain streams per-node progress, so none of them appear for a selection.
-  Confirmations enumerate names, not just counts. Bulk runs use `allSettled` and
-  report partial failure per object. Selection is keyed by uid (rows are replaced
-  wholesale on every watch update) and pruned against the visible list.
-  *Two bugs found by driving the real UI: a stale-closure read made shift-click
-  extend from the wrong anchor, and a capture-phase scroll listener let the
-  auto-scrolling log pane close the menu instantly.*
-
-- **B53 — Node debug shell.** Privileged pod pinned with `nodeName` (bypasses the
-  scheduler, so cordoned/tainted nodes work), `nsenter` into PID 1's namespaces
-  for a real host shell. Safety design is the substance: `activeDeadlineSeconds`
-  as a server-side backstop that outlives an app crash, an orphan sweep by label
-  on every start, delete-on-close outside the aborted task, and an explicit
-  consent gate so tabbing past a node can't provision anything. Image is
-  configurable (multi-arch matters on mixed-arch clusters).
-  *`examples/nodeshell_check.rs` verifies admission by dry run; `--for-real` runs
-  the full create/nsenter/delete cycle.*
-
-- **B52 — Light theme.** Second palette in tokens.css under `[data-theme=light]`,
-  with tests that read the stylesheet and assert the two palettes define the same
-  token set — the failure mode is a *missing* declaration, which silently keeps
-  the dark value. xterm and plotly can't read CSS variables, so they resolve
-  tokens at runtime through `lib/theme.ts`. Applied via a store subscription
-  rather than an effect, because React runs child effects before parent ones and
-  the canvas widgets would otherwise read the previous palette.
+### Backlog v4 ([v4](docs/legacy/backlog-v4.md))
+- **B30 — CRD printer columns** · **B31 — Workload logs** · **B44 — Pod
+  sparklines** · **B32 — Problems view** · **B34b — Rollout undo** ·
+  **B45 — Discovery-based live harnesses** · **B46 — Remaining reference
+  gaps** · **B36 — Create from YAML** · **B37 — Copy secret without
+  display** · **B47 — CronJob/Job verbs** · **B48 — TLS cert inspection** ·
+  **B49 — RBAC chains** · **B50 — Warning notifications** · **B51 —
+  Publishing hygiene** (via B69).
+- **B39 — Bulk selection & row context menu** · **B53 — Node debug shell** ·
+  **B52 — Light theme**.
 
 ### Backlog v3 (B28–B43)
+B43 Ingress detail + IngressClasses · B42 ServiceAccounts and missed links ·
+B41 cell-level nav, ReplicaSets, StorageClasses · B40 PVs/PVCs · B38
+Prometheus node-chart history · B36a dry-run diff before apply · B35 Helm
+release detail · B34 restart · B33 related-resource navigation · B29
+crash-loop debugging (previous logs, since, save) · B28 command palette ·
+B27 node metrics plots.
 
-- **B36a — Dry-run diff before apply.** Editing YAML in place existed since E5
-  but applied blind. Apply is now two steps: `dryRun=All` through the whole
-  admission chain, then a diff of the live object against the object that
-  *would* be stored, so defaulting and mutating webhooks are visible before
-  anything is written. LCS line diff with context hunks (`lib/diff.ts`, 13
-  tests); read-only guards factored to `ensure_writable` so the preview and the
-  real apply can't disagree about Helm/Secrets. Live: dry run echoes the
-  proposed annotation, the live object is untouched, and a stale
-  resourceVersion is rejected at preview time rather than at apply.
-- **B43 — Ingress detail + IngressClasses.** Rules/TLS tables with
-  existence-checked backend links; named backend ports handled; `ref_cell`
-  born here.
-- **B42 — Links B41 missed + ServiceAccounts.** Endpoints/STS-storage tables
-  wired; SA kind added (SECRETS column flags hand-attached tokens); caught a
-  second 404 (STS `serviceName` naming a Service Argo never created).
-- **B41 — Cell-level nav, ReplicaSets, StorageClasses, volume sources.**
-  `NavTarget` on `Cell`; two new kinds; ConfigMap/Secret volume names
-  surfaced; live harness caught a link to an optional-and-absent Secret —
-  sources are existence-checked via `get_metadata`.
-- **B40 — PersistentVolumes & PersistentVolumeClaims.** Storage nav group;
-  Pending claims show requested capacity; PVs get their own tone function
-  (Available ≠ error).
-- **B38 — Prometheus-backed node-chart history.** `promql.rs`: discovery by
-  convention, `query_range` via the service proxy, timestamp-joined series,
-  live-wins merge; unblocked by converting freya's scrape config to `role:
-  node` SD. *Pod sparklines deferred → B44.*
-- **B37/B36 — not done** (moved above). *B39 shipped — see Backlog v4.*
-- **B35 — Helm release detail.** Overview / full revision history / values
-  flattened with credential keys redacted in Rust.
-- **B34 — Restart** (pod delete-and-recreate with bare-pod refusal; workload
-  rollout-restart via `restartedAt` patch, validated server-side by dry run).
-- **B34b — Rollout undo.** The safety net restart never had: `undo_rollout`
-  copies a target ReplicaSet's pod template back onto the Deployment (owner-uid
-  + revision-annotation logic shared with properties); the ReplicaSets table
-  offers a red-confirmed "roll back to revision N…" on every non-current row.
-- **B33 — Related-resource navigation.** Owner links resolving through
-  ReplicaSets; workload → pods via label-selector filter syntax
-  (`lib/filter.ts`); clickable events via Kind+group → nav id resolution.
-- **B32 — Problems view.** A `problems` pseudo-kind aggregating NotReady nodes,
-  bad/pending/terminating pods, degraded workloads, failed jobs and Warning
-  events over the store's rows; navigable rows, sidebar badge toned by severity.
-  *B30/B31/B44 shipped — see their backlog items above.*
-- **B45 — Discovery-based live harnesses.** The six harnesses that named freya's
-  hosts (`live_check`, `crd_check`, `properties_check`, `logs_check`,
-  `helm_check`, `svc_forward_check`) now discover their own fixtures and skip
-  with an explicit message when a cluster has none — verified green against both
-  freya and the `dev/cluster/up.sh` kind cluster.
-- **B46 — Remaining reference gaps.** The pod panel's References section (image
-  pull secrets + env/envFrom ConfigMap/Secret sources, existence-checked); the
-  Helm release's Objects table (kind/name pairs parsed from the manifest);
-  and first panels for the storage kinds + ReplicaSets (PVC "mounted by",
-  PV claim/reclaim, ReplicaSet owner/pods). `related_links_check` now walks all
-  of them — 80 links, 0 broken on freya. Also existence-checked the Ingress
-  class link, which the harness proved dead on a cluster without the controller.
-- **B37 — Secret values: copy without display.** A Secret's data panel lists
-  keys with a per-key copy button; `copy_secret_value` decodes the value in Rust
-  (`tauri-plugin-clipboard-manager`) and writes the system clipboard, so the
-  plaintext never enters the webview — the UI only sees the "copied ✓" flash.
-  Values stay redacted in YAML and the Data table shows keys only.
-- **B47 — CronJob and Job verbs.** Suspend/resume (patch `spec.suspend`, with a
-  muted SUSPENDED column gating the actions), Run now (`manual-` Job from the
-  jobTemplate, `kubectl create job --from=cronjob/x`), and Retry a failed Job
-  (delete + recreate from its own spec) — each strips the Job controller's
-  managed fields (selector, controller-uid/job-name labels, batch tracking
-  annotations), pinned by unit tests, so a run/retry is unowned and deletable.
-- **B49 — RBAC: who can do what.** Roles/ClusterRoles/RoleBindings/
-  ClusterRoleBindings as listed kinds in a new Access nav group (ServiceAccounts
-  moved there from Config). The ServiceAccount panel resolves the chain —
-  bindings naming it (each linking to its role) and the roles' rules as a
-  verb×resource table — and the bindings panels existence-check their subjects.
-  Verified live on freya: the prometheus SA → panoptes-prometheus binding →
-  ClusterRole granting nodes/metrics + nodes/proxy.
-- **B50 — Warning notifications.** Opt-in (Settings, default off) native
-  notifications via `tauri-plugin-notification` for *transitions into* a
-  problem (B32's derivation reused), debounced per object (one per cooldown,
-  pinned by unit tests) and never while the window is focused. Clicking focuses
-  the window and jumps to the just-announced problem.
-- **B36 — Create from YAML.** A topbar "+ Create" opens a CodeMirror modal; the
-  manifest's kind/namespace are parsed from the YAML, Preview runs it past the
-  server (dry-run create: defaulting + admission applied), and Create writes it
-  and navigates to the result. Built-in kinds and discovered CRDs both resolve.
-- **B48 — TLS certificate inspection.** `kubernetes.io/tls` Secrets get a
-  Certificate section parsing the *public* cert in Rust (`x509-parser`) —
-  subject, SANs, issuer, valid-from/notAfter with notAfter toned amber under 30
-  days and red when expired. The Ingress TLS SECRET link inherits that tone, so
-  an expiring cert is visible from the routing side. The private key is never
-  read.
-- **B29 — Crash-loop debugging.** `previous` reads (terminate, never follow),
-  since-windows, save-to-file written in Rust (13k lines / 4.8MB past the
-  200-line ring buffer). Backlog premise about `previous` corrected in the
-  process.
-- **B28 — Command palette (⌘K).** fzy-style scorer (`lib/fuzzy.ts`), kinds /
-  objects / actions ranked in one list, `ns:` scoping, atomic `jumpTo`.
-- **B27 — Node metrics plots.** node-exporter scraped over a port-forward,
-  lazy per-open-tab; plotly charts; counter-rate sampler with virtual-iface
-  and pseudo-fs filtering.
+### Backlog v2 (B14–B26)
+Cluster-wide Events (B14) · CRD discovery + lazy watchers (B15) · Service
+port-forwards (B16) · persisted kubeconfig imports (B17) · Properties beyond
+pods (B18) · shell UX polish (B19) · PDB-aware drain (B20) · table
+virtualization (B21) · window-state persistence (B22) · settings panel (B23) ·
+`dev/run.sh` (B24) · release pipeline (B25) · Helm releases from storage
+Secrets (B26).
 
-### Backlog v2 (B14–B26) — all shipped
+### Backlog v1 (B1–B13)
+Detail panel (B1) · table filter (B2) · delete/scale/cordon (B3) · exec shell
+(B4) · column sorting (B5) · pod port-forwards (B6) · multi-container logs
+(B7) · keyboard navigation (B10) · persisted UI state (B11) · namespace pod
+counts (B12) · pod properties panel (B13).
 
-Cluster-wide Events view (B14) · CRD discovery + lazy watchers (B15) ·
-Service port-forwards with targetPort resolution (B16) · persisted kubeconfig
-imports (B17) · Properties beyond pods (B18) · shell UX polish (B19) · drain
-via the eviction subresource, PDB-aware (B20) · table virtualization (B21) ·
-window-state persistence incl. SIGTERM (B22) · settings panel with poll
-intervals and log-buffer cap (B23) · dev launch hygiene, `dev/run.sh` (B24) ·
-release pipeline: .app/.dmg + CI caveats (B25) · Helm releases decoded from
-storage Secrets, manifest redaction, `latest_only` (B26).
-
-### Backlog v1 (B1–B13) — all shipped
-
-Detail panel for all kinds (B1) · table filter (B2) · resource actions:
-delete/scale/cordon (B3) · exec shell over xterm (B4) · column sorting (B5) ·
-pod port-forwards (B6) · multi-container interleaved logs (B7) · keyboard
-navigation (B10) · persisted UI state (B11) · namespace pod counts (B12) ·
-pod properties panel (B13).
-
-### Epics (E1–E8) — the original build, all shipped
-
-Scaffold & design foundation (E1) · Rust Kubernetes core: client manager,
-watchers → Row DTOs, metrics/status pollers (E2) · app shell: sidebar,
-topbar, status bar (E3) · resource tables for the 12 original kinds (E4) ·
-pod detail panel: logs/YAML/events (E5) · context switching & resilience
-(E6) · verification, pixel fidelity, packaging (E7) · kubeconfig import (E8).
-Story-level breakdown: [tasks.md](tasks.md).
+### Epics (E1–E8): the original build
+Scaffold & design foundation (E1) · Rust Kubernetes core (E2) · app shell
+(E3) · resource tables for the 12 original kinds (E4) · pod detail panel (E5)
+· context switching & resilience (E6) · verification and packaging (E7) ·
+kubeconfig import (E8). Story-level breakdown: [tasks.md](tasks.md).

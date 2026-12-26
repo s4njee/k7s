@@ -4,6 +4,7 @@
 
 import styles from "../PropertiesTab.module.css";
 import { FieldRow } from "./FieldRow";
+import { CelCode } from "./CelCode";
 import { NavLink } from "./NavLink";
 import { HelmHistoryTable } from "./HelmHistoryTable";
 import { type HelmRollbackRef } from "./HelmRollbackButton";
@@ -84,7 +85,9 @@ export function SectionView({
                         key={j}
                         style={{ color: toneColor(cell.tone) }}
                       >
-                        {cell.nav ? (
+                        {cell.format === "cel" ? (
+                          <CelCode source={cell.text} />
+                        ) : cell.nav ? (
                           <NavLink target={cell.nav}>{cellText(cell, now)}</NavLink>
                         ) : (
                           cellText(cell, now)

@@ -35,7 +35,8 @@ export type DetailTab =
   | "yaml"
   | "events"
   | "diff"
-  | "topology";
+  | "topology"
+  | import("../lib/extensions").ExtensionTabId;
 
 /** Which dropdown menu (if any) is currently open — only one at a time. */
 export type OpenMenu = "cluster" | "ns" | null;
@@ -116,6 +117,7 @@ export interface ConnectionSliceState {
   clusterColors: Record<string, string>;
   /** Per-cluster default namespace (B77), layered over the global setting. */
   clusterNamespaces: Record<string, string>;
+  metricsPreferencesByCid: Record<Cid, import("../lib/settings").MetricsPreferences>;
   /** Saved views per cluster (B60), persisted like bookmarks. */
   savedViewsByCid: Record<Cid, SavedView[]>;
   /** Per-{cid, kind} column config (B87): visibility, order, widths, custom columns. */
@@ -135,6 +137,7 @@ export interface ConnectionActions {
   toggleBookmark: (bookmark: Bookmark) => void;
   setClusterColor: (cid: string, color: string) => void;
   setClusterNamespace: (cid: string, ns: string) => void;
+  setMetricsPreferences: (cid: Cid, settings: import("../lib/settings").MetricsPreferences) => void;
   /** Save (or replace, by name) a view for a cluster (B60). */
   addSavedView: (cid: Cid, view: SavedView) => void;
   /** Delete a saved view by id (built-ins are never stored, so never deleted). */
@@ -220,7 +223,6 @@ export type DetailState = {
   activeTab: DetailTab;
   logSearch: string;
   containerIndex: number;
-  showTimestamps: boolean;
   following: boolean;
   logBuffer: LogLine[];
   logPrevious: boolean;
@@ -230,6 +232,8 @@ export type DetailState = {
 };
 
 export interface DetailSliceState extends DetailState {
+  /** Workspace-wide log display preference. */
+  showTimestamps: boolean;
   /** Per-cluster retained detail, swapped on `setActiveCid`. */
   detailByCid: Record<Cid, DetailState>;
 }
@@ -296,7 +300,7 @@ export interface TerminalActions {
   setActiveTerminal: (id: string) => void;
 }
 
-export type AppState = NavigationState &
+export type AppState = { extensions: import("../lib/extensions").ExtensionCatalog } & NavigationState &
   NavigationActions &
   ConnectionSliceState &
   ConnectionActions &

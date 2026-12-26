@@ -3,18 +3,22 @@
 Summary of how k7s was verified against the design and its acceptance criteria, and
 the few places where the two design sources disagreed and a call was made.
 
-## Automated suites (all green)
+## Automated suites
+
+Local results recorded 2026-12-26. Run `./dev/verify.sh` for current typecheck,
+lint and test counts.
 
 | Suite | Command | Result |
 |---|---|---|
 | Type check | `pnpm run typecheck` | clean |
-| Frontend unit + component | `pnpm test` (vitest) | 489 passed — formatters, store, terminal slice, RTL component tests (cluster switch, table filter/sort, detail tabs, YAML dry run, confirm dialog, terminal open/close, background-cluster isolation), B75 injection contract, B60 saved views, B87 column config + CSV, B88 metadata editor + kubectl previews, B89 forward-manager + presets |
-| Rust unit | `cargo test` | 234 passed — DTO tone mapping, log-line parser, quantity parsing, terminal PTY, B76 lifecycle |
+| Frontend unit + component | `pnpm test` (Vitest) | Passed. See the [generated inventory](../wiki/pages/development/test-inventory.mdx) for counts. |
+| Rust unit | `cargo test` in each crate | Tauri, shared backend, and GPUI passed. Cargo reports the test counts for each run. |
 | Lint | `cargo clippy --all-targets -- -D warnings` | clean |
 | Frontend build | `pnpm run build` | succeeds |
-| Live harnesses (B83) | `./dev/cluster/up.sh --metrics && ./dev/cluster/helm-fixture.sh && node dev/run-harnesses.mjs --fixtures kind,helm,metrics,multi` | 21 pass / 3 skip against the kind fixture (crd_check/promql_check/storage_check skip — the fixture has no CRDs, Prometheus, or storage; recorded honestly) |
-| Packaged e2e (B83) | `xvfb-run -a node dev/e2e.mjs` (Linux, needs `tauri-driver`) | golden path via WebDriver; run nightly in CI until the 7-day flake rate is <5% |
+| Live harnesses (B83) | `./dev/cluster/up.sh --metrics && ./dev/cluster/helm-fixture.sh && node dev/run-harnesses.mjs --fixtures kind,helm,metrics,multi` | 23 passed on kind v1.35.0. Prometheus and StorageClass probes skipped for missing fixtures. |
+| Packaged e2e (B83) | `xvfb-run -a node dev/e2e.mjs` (Linux, needs `tauri-driver`) | All eight steps passed in an Ubuntu 24.04 VM, including outage recovery. Hosted seven-day flake acceptance is open. |
 | Release bundle | `pnpm run tauri:build` | `k7s.app` built (arm64, `io.k7s.app`); `.dmg` styling step needs a GUI session — see note below |
+| Wiki export (B86) | `node --experimental-strip-types dev/wiki-reference.mjs --check`, `node dev/wiki-shots.mjs`, and `npm run wiki:build` | Generated references matched source. All 17 demo screenshots and the static export built locally. |
 
 ## Accessibility (B84)
 
@@ -36,8 +40,12 @@ the few places where the two design sources disagreed and a call was made.
   kubeconfig QR) and the action confirmations trap Tab and return focus to the
   invoking control on close (`src/hooks/useFocusTrap.ts`, verified in
   `src/a11y-behavior.test.tsx`); Escape closes the QR dialog and the actions menu.
-- **Not runnable here** (hardware lane, like B70–73): the WCAG AA contrast audit
-  and the screen-reader pass. The scripted core flow to complete with **VoiceOver
+- **Real webview contrast** (2026-12-26): WebKit on Ubuntu 24.04 tested Pods,
+  Properties, Logs, Problems and Settings in both palettes. After the token
+  fixes, axe reported zero contrast failures. A computed-color check covered
+  the clipped text axe could not evaluate and verified the remaining controls
+  or identified their glyphs as decorative.
+- **Hardware sign-off** remains open. The scripted core flow to complete with **VoiceOver
   on macOS** and **NVDA on Windows**:
   1. connect to the fixture cluster;
   2. choose a namespace;
@@ -68,13 +76,11 @@ Verified against the design spec (`design/README.md`) with the prototype's mock 
 
 Screenshots captured during development confirmed pixel-level match to the spec.
 
-### Not exercisable in this environment
+### Boundaries of the demo run
 
-- **Live cluster paths** (real watchers, metrics, log streaming, YAML apply against
-  the API, mid-session disconnect/recovery) require a cluster. The fixture cluster
-  under `dev/cluster/` reproduces the prototype's world for this; the logic is
-  covered by Rust unit tests and compiles clean. Run `./dev/cluster/up.sh` to drive
-  it end-to-end.
+- **Live cluster paths** use the fixture cluster under `dev/cluster/`. The automated
+  results above include live kind watchers, log streaming, YAML review and apply,
+  and API-outage recovery.
 - **Prototype side-by-side render** — the handoff's `K8s Monitor.dc.html` depends on
   a `support.js` runtime that isn't part of the bundle, so it can't be rendered
   standalone. Fidelity was therefore checked against the exact token/spacing values
@@ -142,24 +148,23 @@ Notes and known gaps to watch on first runs:
 
 ## Diagnostics redaction (B73)
 
-The export is only worth attaching to a bug report if it can't leak the cluster.
-Unit tests pin the redaction pass (`redact` in `src-tauri/src/diagnostics.rs`:
-URLs, bearer tokens, long base64 blobs, the user's home path), and the crash
-reporter's "zero network calls when off" invariant is tested in
-`crash_reporting.rs`. The live acceptance — a session against the fixture
-cluster, then grep a generated bundle — runs by hand:
+The Rust tests open a generated ZIP and scan each entry for planted credentials,
+URLs and paths. They also check that the viewed cluster's watcher state and
+typed errors survive the export. The crash-reporting test captures connections
+at a loopback endpoint with reporting off and on.
+
+Connect to kind, wait for the Pods watcher to go live, then choose **File →
+Export Diagnostics…** and save `k7s-diagnostics.zip`. Check the structured
+watcher state and scan every archive entry:
 
 ```bash
-# 1. connect to the fixture cluster, then:
-#    File → Export Diagnostics… → save k7s-diagnostics.zip
-unzip -p k7s-diagnostics.zip k7s.log settings.json versions.json \
-  | grep -Ei "https?://|Bearer |kubeconfig" && echo "LEAK" || echo "clean"
+unzip -p k7s-diagnostics.zip watcher-health.json | jq -e \
+  '.cluster.connected == true and .watchers.pods.state == "live"'
+unzip -p k7s-diagnostics.zip \
+  | grep -Ei 'https?://|bearer[[:space:]]+[a-z0-9._~-]+|[\\/]\.kube[\\/]|client-key-data[":[:space:]]+[a-z0-9+/]{20,}|BEGIN .*PRIVATE KEY'
+# Expect no matches. Repeat with fixed strings for the fixture credentials
+# and Secret values used during the session.
 ```
-
-Nothing in the exported `settings.json`/`versions.json` is a server URL or a
-kubeconfig path; the `k7s.log` tail is scrubbed the same way. Crash reporting
-off (the default) does no network I/O by construction — the reporter returns
-before building an HTTP client.
 
 ## Security hardening (B75)
 

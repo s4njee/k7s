@@ -1,0 +1,18 @@
+.pane {
+  height: 100%;
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+}
+
+.frame {
+  border: 0;
+  width: 100%;
+  flex: 1;
+  min-height: 170px;
+}
+
+.status {
+  padding: 12px;
+  color: var(--text-secondary);
+}

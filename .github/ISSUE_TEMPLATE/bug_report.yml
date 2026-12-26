@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a reproducible problem in k7s
+title: "[Bug] "
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: k7s version, OS and architecture, installer type, and Kubernetes version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest safe kind fixture or steps to reproduce the behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: outcomes
+    attributes:
+      label: Expected and observed behavior
+      description: Include the displayed error code or recovery message if available.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Review a diagnostic archive before attaching it. Remove credentials, private cluster details, and user data.

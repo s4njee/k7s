@@ -17,6 +17,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { remote } from "webdriverio";
@@ -27,8 +28,16 @@ const DRIVER_PORT = Number(process.env.TAURI_DRIVER_PORT ?? "4444");
 
 /** The kind cluster's control-plane container name (cluster name + -control-plane). */
 const CLUSTER_CONTAINER = process.env.K7S_E2E_CLUSTER ?? "k7s-dev-control-plane";
+const CONTEXT = "kind-k7s-dev";
 
 const steps = [];
+
+function kubectl(...args) {
+  return execFileSync("kubectl", ["--context", CONTEXT, "--namespace", "prod", ...args], {
+    encoding: "utf8",
+    timeout: 120000,
+  }).trim();
+}
 
 function record(name, fn) {
   const start = Date.now();
@@ -44,110 +53,129 @@ function record(name, fn) {
     });
 }
 
-/** Find an element by (sub)text; waits for it to exist. */
-async function byText(text, { timeout = 15000, exact = false } = {}) {
-  const xp = exact ? `//*[text()=${JSON.stringify(text)}]` : `//*[contains(text(), ${JSON.stringify(text)})]`;
-  const el = await browser.$(xp);
-  await el.waitForExist({ timeout });
-  return el;
-}
-
 async function main() {
   console.log(`app: ${APP}`);
   console.log(`driver: 127.0.0.1:${DRIVER_PORT}`);
   console.log("connecting to tauri-driver…");
 
-  const browser = await remote({
-    hostname: "127.0.0.1",
-    port: DRIVER_PORT,
-    logLevel: "error",
-    capabilities: {
-      browserName: "wry",
-      "tauri:options": { application: APP },
-    },
-  });
-
+  let browser;
   try {
+    await record("webdriver-session", async () => {
+      browser = await remote({
+        hostname: "127.0.0.1",
+        port: DRIVER_PORT,
+        logLevel: "error",
+        capabilities: {
+          "tauri:options": { application: APP },
+        },
+      });
+    });
+
+    async function displayed(selector, timeout = 15000) {
+      const el = await browser.$(selector);
+      await el.waitForDisplayed({ timeout });
+      return el;
+    }
+
+    function nav(label) {
+      return displayed(`//*[@role="navigation"]//button[span[.=${JSON.stringify(label)}]]`);
+    }
+
     // ---- connect (the app auto-connects the kubeconfig's current context) ----
     await record("connect", async () => {
-      // App boot under xvfb is slow; give the first paint a long leash.
-      const el = await byText("kind-k7s-dev", { timeout: 45000 });
-      await el.waitForDisplayed({ timeout: 10000 });
+      await displayed(`//span[.="kubectl ctx: ${CONTEXT}"]`, 45000);
     });
 
     // ---- overview ----
     await record("overview", async () => {
-      // Status bar proves a live, single-node cluster.
-      await byText("nodes 1/1 ready", { timeout: 15000 });
+      await (await nav("Overview")).click();
+      await displayed('//*[@aria-current="page" and span[.="Overview"]]');
+      await displayed('//h2[.="Capacity"]');
+      await displayed('//span[.="nodes 1/1 ready"]');
     });
 
-    // ---- pod: nav to Pods, open a pod's detail ----
     let selectedPod = "";
     await record("pod", async () => {
-      await (await byText("Pods")).click();
-      // A fixture pod row (CrashLoopBackOff is the interesting one).
-      const row = await byText("heimdall-auth-6b8c9d5f7-qq3rt", { timeout: 20000 });
-      selectedPod = await row.getText();
-      await row.click();
-      // Detail panel header shows the selected pod.
-      await byText(selectedPod.slice(0, 20), { timeout: 10000 });
+      kubectl("rollout", "status", "deployment/bifrost-gateway", "--timeout=90s");
+      selectedPod = kubectl("get", "pods", "-l", "app=bifrost-gateway",
+        "-o", "jsonpath={.items[0].metadata.name}");
+      assert.ok(selectedPod, "fixture pod is present");
+      await (await nav("Pods")).click();
+      await (await displayed(`//table//td[.=${JSON.stringify(selectedPod)}]`, 20000)).click();
+      await displayed(`//*[@title=${JSON.stringify(selectedPod)}]`);
     });
 
-    // ---- logs: the pod's Logs tab streams ----
     await record("logs", async () => {
-      // Pods open on Logs; the fixture pods log INFO lines. Busybox logs can be
-      // sparse, so wait for any log content.
-      await byText("INFO", { timeout: 25000 });
+      await displayed('//*[@role="tab" and @aria-selected="true" and .="Logs"]');
+      await displayed('//*[@role="tabpanel"]//*[contains(text(), "gateway route matched /api")]', 25000);
     });
 
-    // ---- YAML dry run: edit → preview → review ----
     await record("yaml-dry-run", async () => {
-      await (await byText("YAML")).click();
-      await (await byText("✎ Edit", { timeout: 15000 })).click();
-      // Type into the CodeMirror editor (a contenteditable), then preview.
-      const editor = await browser.$('//*[contains(@class,"cm-content")]');
+      const key = "k7s.io/e2e-preview";
+      const manifest = JSON.parse(kubectl("get", "pod", selectedPod, "-o", "json"));
+      manifest.metadata.annotations ??= {};
+      assert.equal(manifest.metadata.annotations[key], undefined);
+      manifest.metadata.annotations[key] = "preview-only";
+
+      await (await displayed('//*[@role="tab" and .="YAML"]')).click();
+      await displayed(`//*[@role="tabpanel"]//span[.="pods/prod/${selectedPod}.yaml"]`);
+      await displayed('//*[@role="tabpanel"]//*[contains(@class, "cm-line") and contains(., "apiVersion:")]');
+      await (await displayed('//button[.="✎ Edit"]')).click();
+      const editor = await displayed('.cm-content[contenteditable="true"]');
       await editor.click();
-      await browser.keys(["End", "Enter", "  labels:", "Enter", "    k7s.e2e: \"true\"", "Enter"]);
-      await (await byText("Preview changes")).click();
-      // Review mode is only reachable from the server's dry-run answer.
-      await byText("Apply for real", { timeout: 15000 });
-      await (await byText("Back to editing")).click();
+      await browser.keys(["Control", "a", "NULL"]);
+      await browser.execute((target, manifestText) => {
+        const clipboard = new DataTransfer();
+        clipboard.setData("text/plain", manifestText);
+        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
+      }, editor, JSON.stringify(manifest, null, 2));
+      await (await displayed('//button[contains(., "Preview changes")]')).click();
+      await displayed('//button[.="Apply for real"]');
+      await displayed('//*[@role="tabpanel"]//span[contains(text(), "k7s.io/e2e-preview: preview-only")]');
+      await (await displayed('//button[.="Back to editing"]')).click();
+      await (await displayed('//*[@role="tabpanel"]//button[.="Cancel"]')).click();
+      const live = JSON.parse(kubectl("get", "pod", selectedPod, "-o", "json"));
+      assert.equal(live.metadata.annotations?.[key], undefined);
     });
 
-    // ---- safe mutation: rollout-restart a Deployment through the confirm dialog ----
     await record("safe-mutation", async () => {
-      await (await byText("Deployments")).click();
-      await (await byText("valkyrie-api", { timeout: 20000 })).click();
-      // The detail panel's actions menu (⋯) → Restart… → confirm.
-      await (await browser.$('//*[@title="actions"]')).click();
-      await (await byText("Restart…")).click();
-      const confirm = await byText("Restart", { exact: true });
-      await confirm.click();
-      // The dialog is gone once the mutation was confirmed.
-      await confirm.waitForExist({ timeout: 10000, reverse: true });
+      const restartTime = () => JSON.parse(kubectl("get", "deployment", "valkyrie-api", "-o", "json"))
+        .spec.template.metadata.annotations?.["kubectl.kubernetes.io/restartedAt"];
+      const previous = restartTime();
+      await (await nav("Deployments")).click();
+      await (await displayed('//table//td[.="valkyrie-api"]', 20000)).click();
+      await (await displayed('button[aria-label="actions"]')).click();
+      await (await displayed('//button[normalize-space(.)="Restart…"]')).click();
+      const dialog = '//*[@role="dialog" and @aria-label="confirm action"]';
+      await (await displayed(`${dialog}//button[.="Restart"]`)).click();
+      await browser.waitUntil(
+        () => browser.execute(() => !document.querySelector('[role="dialog"][aria-label="confirm action"]')),
+        { timeout: 10000, timeoutMsg: "restart confirmation did not close" },
+      );
+      assert.notEqual(restartTime(), previous, "rollout restart changed the live pod template");
     });
 
     // ---- recovery after a simulated outage (B74-L) ----
     if (!SKIP_OUTAGE) {
       await record("outage-recovery", async () => {
+        const staleBadge = '//button[contains(., "stale · retry")]';
         execFileSync("docker", ["stop", CLUSTER_CONTAINER], { stdio: "pipe" });
         try {
-          const stale = await byText("stale · retry", { timeout: 60000 });
-          await stale.waitForDisplayed({ timeout: 10000 });
+          await displayed(staleBadge, 60000);
         } finally {
           // Bring the API back no matter how the assertion above went.
           execFileSync("docker", ["start", CLUSTER_CONTAINER], { stdio: "pipe" });
         }
         // Staleness clears automatically once the probe succeeds again.
-        const stale = await byText("stale · retry", { timeout: 3000 }).catch(() => null);
-        if (stale) await stale.waitForExist({ timeout: 120000, reverse: true });
-        await byText("nodes 1/1 ready", { timeout: 120000 });
+        await (await browser.$(staleBadge)).waitForExist({ timeout: 120000, reverse: true });
+        await displayed('//span[.="nodes 1/1 ready"]', 120000);
       });
     } else {
+      steps.push({ name: "outage-recovery", status: "skip", duration_ms: 0 });
       console.log("  SKIP   outage-recovery (--skip-outage)");
     }
 
-    console.log(`\ngolden path OK (${steps.filter((s) => s.status === "pass").length}/${steps.length} steps)`);
+    console.log(`\ngolden path OK (${steps.filter((s) => s.status === "pass").length} steps passed)`);
   } catch (e) {
     // Re-throw after recording; the JSON ledger always lands.
     console.error(`\ngolden path FAILED: ${e?.message ?? e}`);
@@ -155,7 +183,7 @@ async function main() {
   } finally {
     writeFileSync("e2e-results.json", JSON.stringify({ date: new Date().toISOString(), steps }, null, 2));
     try {
-      await browser.deleteSession();
+      await browser?.deleteSession();
     } catch {
       /* the app may already be gone */
     }

@@ -6,7 +6,9 @@ import type { StateCreator } from "zustand";
 import type { AppState, NavigationActions, NavigationState } from "./types";
 import type { KindId, Row } from "../providers/types";
 import { hasLogs, kindMeta } from "../lib/kinds";
-import { resolveColumns } from "../lib/columns";
+import { applicationRow, deriveApplications } from "../lib/applications";
+import { EMPTY_COLUMN_PREFS, resolveColumns } from "../lib/columns";
+import { withExtensionColumns } from "../lib/extensions";
 import { viewSortIndex, type SavedView } from "../lib/views";
 import { EMPTY_SELECTION, type SelectionState } from "../lib/selection";
 import type { DetailTab } from "./types";
@@ -28,7 +30,7 @@ export function selectionPatch(row: Row, kind: KindId) {
   return {
     selectedRow: row,
     selection: { selected: [row.uid], anchor: row.uid } as SelectionState,
-    activeTab: (hasLogs(kind, !!row.pod) ? "logs" : "yaml") as DetailTab,
+    activeTab: (kind === "applications" ? "topology" : hasLogs(kind, !!row.pod) ? "logs" : "yaml") as DetailTab,
     yamlEditing: false,
     logBuffer: [] as LogLine[],
     logSearch: "",
@@ -97,6 +99,12 @@ export const createNavigationSlice: StateCreator<
 
   navigateTo: (target) =>
     set((s) => {
+      if (target.kind === "applications") {
+        const app = deriveApplications(s.rows, s.customKinds).find(
+          (entry) => entry.instance === target.name && entry.namespace === target.namespace,
+        );
+        return app ? jumpPatch(s, target.kind, applicationRow(app)) : s;
+      }
       const targetRows = s.rows[target.kind] ?? [];
       const found = targetRows.find(
         (r) => r.name === target.name && (!target.namespace || r.namespace === target.namespace),
@@ -130,14 +138,18 @@ export const createNavigationSlice: StateCreator<
   // problems scope. Deliberately not jumpTo: that clears the filter and sort.
   applyView: (view: SavedView) =>
     set((s) => {
-      const base = kindMeta(view.kind, s.customKinds)?.columns ?? [];
+      const cid = s.activeCid;
+      const viewPrefs = view.columnPrefs
+        ?? (view.columns ? { ...EMPTY_COLUMN_PREFS, order: view.columns } : undefined);
+      const meta = kindMeta(view.kind, s.customKinds);
+      if (!meta) return s;
+      const base = meta.columns;
       const cols =
         view.kind === "problems" && view.problemsScope === "all"
           ? ["CLUSTER", ...base]
           : base;
-      const rendered = resolveColumns(cols, s.columnPrefsByCid[s.activeCid ?? ""]?.[view.kind]).map(
-        (r) => r.name,
-      );
+      const prefs = viewPrefs ?? (cid ? s.columnPrefsByCid[cid]?.[view.kind] : undefined);
+      const rendered = resolveColumns(cols, withExtensionColumns(s.extensions, view.kind, prefs)).map((r) => r.name);
       return {
         nav: view.kind,
         namespace: view.namespace || s.namespace,
@@ -151,15 +163,13 @@ export const createNavigationSlice: StateCreator<
         ...(view.kind === "problems" && view.problemsScope
           ? { problemsScope: view.problemsScope }
           : {}),
-        // B60→B87 forward-compat: a saved view captured the visible columns at
-        // save time — applying it restores that column set as the display order.
-        ...(view.columns
+        ...(cid && viewPrefs
           ? {
               columnPrefsByCid: {
                 ...s.columnPrefsByCid,
-                [s.activeCid ?? ""]: {
-                  ...(s.columnPrefsByCid[s.activeCid ?? ""] ?? {}),
-                  [view.kind]: { hidden: [], order: view.columns, widths: {}, custom: [] },
+                [cid]: {
+                  ...s.columnPrefsByCid[cid],
+                  [view.kind]: viewPrefs,
                 },
               },
             }

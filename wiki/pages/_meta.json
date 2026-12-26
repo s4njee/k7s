@@ -1,5 +1,6 @@
 {
   "index": "Overview",
+  "k7s-vs-lens": "k7s and Lens",
   "getting-started": "Getting Started",
   "architecture": "Architecture & Internals",
   "features": "Core Features",

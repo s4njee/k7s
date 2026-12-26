@@ -11,7 +11,7 @@
 
 use k7s_lib::kube::mappers::{
     map_endpointslice, map_endpoints, map_hpa, map_lease, map_limitrange,
-    map_mutatingadmissionpolicy, map_mutatingadmissionpolicybinding,
+    map_dynamic_admission,
     map_mutatingwebhookconfiguration, map_networkpolicy, map_pdb, map_priorityclass,
     map_replicationcontroller, map_resourcequota, map_runtimeclass,
     map_validatingadmissionpolicy, map_validatingadmissionpolicybinding,
@@ -21,9 +21,6 @@ use k8s_openapi::api::admissionregistration::v1::{
     MutatingWebhookConfiguration, ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding,
     ValidatingWebhookConfiguration,
 };
-use k8s_openapi::api::admissionregistration::v1alpha1::{
-    MutatingAdmissionPolicy, MutatingAdmissionPolicyBinding,
-};
 use k8s_openapi::api::autoscaling::v2::HorizontalPodAutoscaler;
 use k8s_openapi::api::coordination::v1::Lease;
 use k8s_openapi::api::core::v1::{Endpoints, LimitRange, Pod, ReplicationController, ResourceQuota};
@@ -32,7 +29,7 @@ use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::node::v1::RuntimeClass;
 use k8s_openapi::api::policy::v1::PodDisruptionBudget;
 use k8s_openapi::api::scheduling::v1::PriorityClass;
-use kube::api::{Api, ListParams};
+use kube::api::{Api, DynamicObject, ListParams};
 use kube::{Client, ResourceExt};
 use std::collections::HashMap;
 
@@ -229,7 +226,7 @@ async fn main() -> anyhow::Result<()> {
         let row = map_validatingadmissionpolicy(p);
         let t = |i: usize| row.cells[i].text.clone();
         println!("  {:<24} {:<14} {}", t(0), t(1), t(2));
-        assert_eq!(row.cells.len(), 4, "VAP rows must fill the 4-column contract");
+        assert_eq!(row.cells.len(), 5, "VAP rows must fill the 5-column contract");
         assert!(row.namespace.is_none(), "a VAP is cluster-scoped");
     }
     assert!(!list.items.is_empty(), "the fixture has a ValidatingAdmissionPolicy to check");
@@ -246,37 +243,23 @@ async fn main() -> anyhow::Result<()> {
     }
     assert!(!list.items.is_empty(), "the fixture has a ValidatingAdmissionPolicyBinding to check");
 
-    // MutatingAdmissionPolicy + Binding are alpha behind the MutatingAdmissionPolicy
-    // feature gate — off on the default fixture. That they are *unsupported* (the
-    // API isn't served) rather than an empty table or an error is exactly the B90
-    // "missing APIs are unsupported on this cluster" acceptance. Probe both.
-    let maps: Api<MutatingAdmissionPolicy> = Api::all(client.clone());
-    match maps.list(&ListParams::default()).await {
-        Ok(list) => {
-            println!("\nMutatingAdmissionPolicies ({}):", list.items.len());
-            for m in &list.items {
-                let row = map_mutatingadmissionpolicy(m);
-                let t = |i: usize| row.cells[i].text.clone();
-                println!("  {:<24} {:<14} {}", t(0), t(1), t(2));
-                assert_eq!(row.cells.len(), 4, "MAP rows must fill the 4-column contract");
-                assert!(row.namespace.is_none(), "a MAP is cluster-scoped");
-            }
+    // Match the served version, which differs between the alpha, beta and
+    // stable feature. Missing APIs should be discovered before listing.
+    let admission = k7s_lib::kube::discovery::admission_resources(&client).await?;
+    for (kind, binding) in [("mutatingadmissionpolicies", false), ("mutatingadmissionpolicybindings", true)] {
+        let Some(resource) = admission.get(kind) else {
+            println!("{kind}: unsupported on this cluster");
+            continue;
+        };
+        let api = Api::<DynamicObject>::all_with(client.clone(), resource);
+        let list = api.list(&ListParams::default()).await?;
+        println!("{kind} ({}, {}):", resource.api_version, list.items.len());
+        for item in list {
+            let row = map_dynamic_admission(&item, binding, true);
+            println!("  {}", row.cells.iter().map(|cell| cell.text.as_str()).collect::<Vec<_>>().join(" | "));
+            assert_eq!(row.cells.len(), if binding { 4 } else { 5 });
+            assert!(row.namespace.is_none(), "admission policies and bindings are cluster-scoped");
         }
-        Err(_) => println!("\nMutatingAdmissionPolicies: unsupported on this cluster (feature gate off) — expected"),
-    }
-    let mapbs: Api<MutatingAdmissionPolicyBinding> = Api::all(client.clone());
-    match mapbs.list(&ListParams::default()).await {
-        Ok(list) => {
-            println!("MutatingAdmissionPolicyBindings ({}):", list.items.len());
-            for b in &list.items {
-                let row = map_mutatingadmissionpolicybinding(b);
-                let t = |i: usize| row.cells[i].text.clone();
-                println!("  {:<24} {:<24} {}", t(0), t(1), t(2));
-                assert_eq!(row.cells.len(), 4, "MAPB rows must fill the 4-column contract");
-                assert!(row.namespace.is_none(), "a MAPB is cluster-scoped");
-            }
-        }
-        Err(_) => println!("MutatingAdmissionPolicyBindings: unsupported on this cluster (feature gate off) — expected"),
     }
 
     // ---- cross-checks ----

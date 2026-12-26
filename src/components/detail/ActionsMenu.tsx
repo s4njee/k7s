@@ -13,12 +13,13 @@
  * about its own header.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./DetailPanel.module.css";
 import { useClickOutside } from "../../hooks/useClickOutside";
 import { ActionList } from "../actions/ActionList";
 import { actionsFor } from "../../lib/actions";
 import type { KindId, Row } from "../../providers/types";
+import { useStore } from "../../store";
 
 interface ActionsMenuProps {
   kind: KindId;
@@ -31,6 +32,8 @@ interface ActionsMenuProps {
 
 export function ActionsMenu({ kind, row, onError, onDeleted }: ActionsMenuProps) {
   const [open, setOpen] = useState(false);
+  const currentRow = useStore((s) => s.rows[kind]?.find((candidate) => candidate.uid === row.uid) ?? row);
+  const rows = useMemo(() => [currentRow], [currentRow]);
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, () => setOpen(false), open);
 
@@ -48,7 +51,7 @@ export function ActionsMenu({ kind, row, onError, onDeleted }: ActionsMenuProps)
   // Nothing actionable for this kind — render no button rather than one that
   // opens an empty menu. Asked of the same function the menu renders from, so
   // the button's existence and the menu's contents can't disagree.
-  if (actionsFor(kind, [row]).length === 0) return null;
+  if (actionsFor(kind, rows).length === 0) return null;
 
   return (
     <div className={styles.actionsWrap} ref={ref}>
@@ -67,7 +70,7 @@ export function ActionsMenu({ kind, row, onError, onDeleted }: ActionsMenuProps)
         <div className={styles.actionsAnchor}>
           <ActionList
             kind={kind}
-            rows={[row]}
+            rows={rows}
             onError={onError}
             onClose={() => setOpen(false)}
             onGone={onDeleted}

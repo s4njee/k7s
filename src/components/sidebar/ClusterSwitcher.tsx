@@ -136,6 +136,7 @@ export function ClusterSwitcher() {
       <button
         type="button"
         className={styles.switcherButton}
+        title={`${name} — ${statusText}`}
         onClick={() => toggleMenu("cluster")}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -145,7 +146,7 @@ export function ClusterSwitcher() {
           <div className={styles.clusterName}>{name}</div>
           <div className={styles.statusLine}>
             <span className={styles.dot} style={{ background: dotColor }} aria-hidden="true" />
-            {statusText}
+            <span className={styles.statusText}>{statusText}</span>
           </div>
         </div>
         <span className={styles.chevron} aria-hidden="true">▼</span>
@@ -153,59 +154,56 @@ export function ClusterSwitcher() {
 
       {open && (
         <div className={styles.menu} role="listbox" aria-label="kubeconfig contexts">
-          {contexts.map((ctx) => {
-            const isCurrent = ctx.name === connection.context;
-            return (
-              <div
-                key={ctx.name}
-                className={`${styles.menuRow} ${isCurrent ? styles.menuRowActive : ""}`}
-              >
-                {/* A button cannot nest a button, so the connect action and the QR
-                    action are sibling buttons in a shared flex row (B84). */}
-                <button
-                  type="button"
-                  className={styles.menuRowMain}
-                  onClick={() => {
-                    closeMenus();
-                    // No-op if re-selecting the already-connected context.
-                    if (!isCurrent) void connectTo(ctx.name);
-                  }}
-                  aria-current={isCurrent ? "true" : undefined}
+          <div className={styles.contexts}>
+            {contexts.map((ctx) => {
+              const isCurrent = ctx.name === connection.context;
+              return (
+                <div
+                  key={ctx.name}
+                  className={`${styles.menuRow} ${isCurrent ? styles.menuRowActive : ""}`}
                 >
-                  <span
-                    className={styles.dot}
-                    style={{ background: isCurrent ? "var(--status-ok)" : "var(--dot-inactive)" }}
-                    aria-hidden="true"
-                  />
-                  <span className={styles.menuName}>{ctx.name}</span>
-                  <span className={styles.menuEnv}>{ctx.cluster}</span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.qrBtn}
-                  title="Show as QR for mk7s on a phone"
-                  aria-label={`show ${ctx.name} as a QR code`}
-                  onClick={() => {
-                    closeMenus();
-                    setQrContext(ctx.name);
-                  }}
-                >
-                  ▣
-                </button>
-              </div>
-            );
-          })}
-          {contexts.length === 0 && (
-            <div className={styles.menuRow}>
-              <span className={styles.menuName} style={{ color: "var(--text-faint)" }}>
-                no contexts
-              </span>
-            </div>
-          )}
+                  {/* The connect and QR actions are sibling buttons. */}
+                  <button
+                    type="button"
+                    className={styles.menuRowMain}
+                    title={`${ctx.name} (${ctx.cluster})`}
+                    onClick={() => {
+                      closeMenus();
+                      if (!isCurrent) void connectTo(ctx.name);
+                    }}
+                    aria-current={isCurrent ? "true" : undefined}
+                  >
+                    <span
+                      className={styles.dot}
+                      style={{ background: isCurrent ? "var(--status-ok)" : "var(--dot-inactive)" }}
+                      aria-hidden="true"
+                    />
+                    <span className={styles.menuIdentity}>
+                      <span className={styles.menuName}>{ctx.name}</span>
+                      <span className={styles.menuEnv}>{ctx.cluster}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.qrBtn}
+                    title="Show as QR for mk7s on a phone"
+                    aria-label={`show ${ctx.name} as a QR code`}
+                    onClick={() => {
+                      closeMenus();
+                      setQrContext(ctx.name);
+                    }}
+                  >
+                    ▣
+                  </button>
+                </div>
+              );
+            })}
+            {contexts.length === 0 && <div className={styles.menuEmpty}>no contexts</div>}
+          </div>
 
           {/* Import action, separated from the context list. */}
           <div className={styles.menuDivider} />
-          <button type="button" className={styles.menuRow} onClick={() => void onImport()}>
+          <button type="button" className={styles.importButton} onClick={() => void onImport()}>
             <span className={styles.importIcon} aria-hidden="true">＋</span>
             <span className={styles.menuName}>Import kubeconfig…</span>
           </button>

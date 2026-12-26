@@ -74,11 +74,11 @@ describe("column configuration (B87)", () => {
 
     await openColumns();
     await user.click(screen.getByRole("button", { name: "move CPU up" }));
+    const menu = screen.getByRole("menu", { name: "column configuration" });
+    expect(within(menu).getAllByRole("checkbox")[3]).toHaveAccessibleName("CPU");
     await user.click(screen.getByRole("button", { name: /columns/ })); // close
 
-    const cols = headers();
-    expect(cols[0]).toBe("CPU");
-    expect(cols).toContain("NAME"); // the rest follow in the natural order
+    expect(headers().slice(0, 5)).toEqual(["NAME", "NAMESPACE", "READY", "CPU", "RESTARTS"]);
   });
 
   it("reset restores hidden columns", async () => {

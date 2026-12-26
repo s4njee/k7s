@@ -242,8 +242,8 @@ export function ActionList({ kind, rows, onError, onClose, onGone }: ActionListP
         onCancel={() => setMode({ kind: "menu" })}
         onForward={(port) =>
           void execute(async (row) => {
-            const fwd = await getProvider().startPortForward(refOf(row), port);
-            setPortForwards(useStore.getState().activeCid ?? "", await getProvider().listPortForwards());
+            const fwd = await getProvider().startPortForward(refOf(row), port, undefined, context);
+            setPortForwards(fwd.cid, await getProvider().listPortForwards(fwd.cid));
             await copyToClipboard(`localhost:${fwd.localPort}`);
           }, false)
         }

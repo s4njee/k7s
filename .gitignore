@@ -13,6 +13,7 @@ wiki/node_modules/
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/
+crates/*/target/
 
 # CI/build artifacts written to the repo root (B72)
 updater-overlay.json

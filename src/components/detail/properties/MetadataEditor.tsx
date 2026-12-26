@@ -46,10 +46,12 @@ export function MetadataEditor({ onChanged }: MetadataEditorProps) {
 
   if (!row) return null;
 
-  const helmManaged = (row.labels?.["app.kubernetes.io/managed-by"] ?? "") === "Helm";
+  const helmManaged = row.labels?.["app.kubernetes.io/managed-by"] === "Helm"
+    || Boolean(row.annotations?.["meta.helm.sh/release-name"] && row.annotations?.["meta.helm.sh/release-namespace"]);
   const ref = { kind, namespace: row.namespace, name: row.name };
 
   const apply = async (change: MetadataChange) => {
+    if (helmManaged) return;
     setBusy(true);
     setError(null);
     try {
@@ -118,7 +120,7 @@ export function MetadataEditor({ onChanged }: MetadataEditorProps) {
       <div className={styles.sectionTitle}>{title}</div>
       {Object.entries(map).map(([key, value]) => (
         <div key={key} className={styles.row}>
-          {editing?.section === title && editing.key === key ? (
+          {!helmManaged && editing?.section === title && editing.key === key ? (
             <div className={styles.editRow}>
               <span className={styles.key}>{key}</span>
               <input
@@ -148,7 +150,7 @@ export function MetadataEditor({ onChanged }: MetadataEditorProps) {
                 type="button"
                 className={styles.btn}
                 aria-label={`edit ${key}`}
-                disabled={busy}
+                disabled={busy || helmManaged}
                 onClick={() => {
                   setEditing({ section: title, key });
                   setEditValue(value);
@@ -160,7 +162,7 @@ export function MetadataEditor({ onChanged }: MetadataEditorProps) {
                 type="button"
                 className={styles.btn}
                 aria-label={`remove ${key}`}
-                disabled={busy}
+                disabled={busy || helmManaged}
                 onClick={() => void remove(title, key)}
               >
                 ✕
@@ -169,7 +171,7 @@ export function MetadataEditor({ onChanged }: MetadataEditorProps) {
           )}
         </div>
       ))}
-      {adding === title ? (
+      {!helmManaged && adding === title ? (
         <div className={styles.editRow}>
           <input
             className={styles.input}
@@ -193,7 +195,7 @@ export function MetadataEditor({ onChanged }: MetadataEditorProps) {
           </button>
         </div>
       ) : (
-        <button type="button" className={styles.addBtn} onClick={() => setAdding(title)}>
+        <button type="button" className={styles.addBtn} onClick={() => setAdding(title)} disabled={helmManaged}>
           + add {title === "labels" ? "label" : "annotation"}
         </button>
       )}
@@ -208,7 +210,7 @@ export function MetadataEditor({ onChanged }: MetadataEditorProps) {
           <span className={styles.helmNote}>managed by Helm — change it via `helm upgrade` or the YAML tab</span>
         )}
       </div>
-      {removalWarning && (
+      {!helmManaged && removalWarning && (
         <div className={styles.warning} role="alert">
           Removing the label <code>{removalWarning.key}</code> will deselect this pod from:{" "}
           {[...removalWarning.deps.services, ...removalWarning.deps.pdbs, ...removalWarning.deps.networkPolicies].join(", ")}

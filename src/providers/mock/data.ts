@@ -210,13 +210,13 @@ export const MOCK_RESOURCES: Partial<Record<ResourceKind, RawRow[]>> = {
     R("bifrost-gateway-def34", "prod", ["IPv4", "443", "10.244.0.4", "31d"]),
   ],
   validatingadmissionpolicies: [
-    R("require-team-label", "", ["Fail", "2", "12d"]),
+    R("require-team-label", "", ["Fail", "2", "v1/ConfigMap", "12d"]),
   ],
   validatingadmissionpolicybindings: [
-    R("require-team-label-binding", "", ["require-team-label", "team-config", "12d"]),
+    R("require-team-label-binding", "", ["require-team-label", "*/team-config", "12d"]),
   ],
   mutatingadmissionpolicies: [
-    R("add-owner-label", "", ["Fail", "1", "12d"]),
+    R("add-owner-label", "", ["Fail", "1", "—", "12d"]),
   ],
   mutatingadmissionpolicybindings: [
     R("add-owner-label-binding", "", ["add-owner-label", "—", "12d"]),
@@ -262,6 +262,10 @@ export function mockPodUsage(key: string): { cpuMillis: number; memBytes: number
 /** Build the Pods table rows with the prototype's exact per-cell coloring. */
 export function buildPodRows(cid?: string): Row[] {
   return stressPods(cid ? perClusterPods(cid) : MOCK_PODS).map((p) => {
+    const app = deriveApp(p.name);
+    const labels: Record<string, string> = app === "web" || app === "heimdall-auth"
+      ? { app, "app.kubernetes.io/instance": app, "app.kubernetes.io/name": app, "app.kubernetes.io/version": "1.2.0" }
+      : { app };
     // READY "a/b" is amber when not all containers are ready (a===0 or a!==b).
     const readyDegraded = p.ready[0] === "0" || p.ready[0] !== p.ready[2];
     const meta: PodMeta = {
@@ -293,7 +297,7 @@ export function buildPodRows(cid?: string): Row[] {
       pod: meta,
       // A conventional app label so the "view pods" selector jump (B33) resolves
       // in demo mode: derived from the pod name the way the workload's would be.
-      labels: { app: deriveApp(p.name) },
+      labels,
       // Annotations for the label/annotation custom columns (B87).
       annotations: { "k7s.demo/owner": "platform", "k7s.demo/team": p.ns },
     };

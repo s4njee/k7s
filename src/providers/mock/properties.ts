@@ -98,6 +98,48 @@ export function mockProperties(ref: ResourceRef): Properties | null {
       return webhookConfigProperties(ref);
     case "namespaces":
       return namespaceProperties(ref);
+    case "leases": {
+      const pod = "yggdrasil-db-0";
+      return { sections: [fields("Overview", [
+        { label: "holder", value: c(pod), nav: { kind: "pods", name: pod, namespace: ref.namespace } },
+        f("duration (seconds)", "30"),
+        f("transitions", "1"),
+      ])] };
+    }
+    case "autoscaling.k8s.io/verticalpodautoscalers": {
+      const target = { kind: "deployments", name: "valkyrie-api", namespace: ref.namespace } as const;
+      return { sections: [
+        fields("Overview", [
+          { label: "target workload", value: c("Deployment/valkyrie-api"), nav: target },
+          f("update mode", "Auto"),
+        ]),
+        table("Container recommendations", ["CONTAINER", "LOWER BOUND", "TARGET", "UPPER BOUND", "UNCAPPED TARGET"],
+          [[n("valkyrie-api"), c("cpu: 100m · memory: 128Mi"), c("cpu: 250m · memory: 256Mi"), c("cpu: 500m · memory: 512Mi"), c("—")]]),
+      ] };
+    }
+    case "validatingadmissionpolicies":
+    case "mutatingadmissionpolicies": {
+      const mutating = ref.kind === "mutatingadmissionpolicies";
+      return { sections: [
+        fields("Overview", [f("failure policy", "Fail"), f("parameter kind", "ConfigMap (v1)")]),
+        table("CEL expressions", ["USE", "EXPRESSION"], [[
+          n(mutating ? "Apply configuration 1" : "Validation 1"),
+          { ...c(mutating ? 'Object{metadata: Object.metadata{labels: {"team": params.data.team}}}' : 'object.metadata.labels["team"] == params.data.team'), format: "cel" },
+        ]]),
+      ] };
+    }
+    case "validatingadmissionpolicybindings":
+    case "mutatingadmissionpolicybindings": {
+      const mutating = ref.kind === "mutatingadmissionpolicybindings";
+      const policy = mutating ? "add-owner-label" : "require-team-label";
+      return { sections: [
+        fields("Overview", [{
+          label: "policy", value: c(policy),
+          nav: { kind: mutating ? "mutatingadmissionpolicies" : "validatingadmissionpolicies", name: policy },
+        }]),
+        fields("Parameters", [f("not found action", "Deny"), f("object", "team-config")]),
+      ] };
+    }
     default:
       return null;
   }

@@ -19,14 +19,16 @@
 
 import { useEffect, useRef } from "react";
 import { getProvider } from "../providers";
-import { useStore, LOG_BUFFER_CAP } from "../store";
+import { useStore } from "../store";
 import { hasLogs } from "../lib/kinds";
 import { sinceSeconds } from "../lib/logview";
+import { errDisplay } from "../lib/errors";
 import type { LogHandle, LogLine } from "../providers/types";
 
 export function useLogStream(): void {
   const row = useStore((s) => s.selectedRow);
   const nav = useStore((s) => s.nav);
+  const activeCid = useStore((s) => s.activeCid);
   const following = useStore((s) => s.following);
   const containerIndex = useStore((s) => s.containerIndex);
   const previous = useStore((s) => s.logPrevious);
@@ -52,7 +54,7 @@ export function useLogStream(): void {
   const lastActivity = useRef(0);
   useEffect(() => {
     lastActivity.current = 0;
-  }, [row?.uid, container, previous, since]);
+  }, [activeCid, row?.uid, container, previous, since]);
 
   useEffect(() => {
     // container === "" is valid (all containers); only null means "no pod". A
@@ -74,19 +76,19 @@ export function useLogStream(): void {
       ? new Date(lastActivity.current).toISOString()
       : undefined;
     const opts = {
-      tail: sinceTime ? undefined : LOG_BUFFER_CAP,
+      tail: sinceTime ? undefined : useStore.getState().settings.logBufferCap,
       sinceTime,
       sinceSeconds: sinceSeconds(since),
     };
     const ref = { kind: nav, namespace: row.namespace, name: row.name };
 
     const onLines = (lines: LogLine[]) => {
-      if (cancelled) return;
+      if (cancelled || useStore.getState().activeCid !== activeCid) return;
       lastActivity.current = Date.now();
       appendLogs(lines);
     };
     const onClosed = (reason: string) => {
-      if (cancelled) return;
+      if (cancelled || useStore.getState().activeCid !== activeCid) return;
       if (previous) {
         // Reaching the end of a dead container's log is the expected outcome,
         // not a failure — say so, and leave the follow state alone.
@@ -109,12 +111,12 @@ export function useLogStream(): void {
       }
       // If the effect was torn down before the stream attached, stop it now.
       if (cancelled) handle.stop();
-    })();
+    })().catch((error) => onClosed(errDisplay(error)));
 
     return () => {
       cancelled = true;
       handle?.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [row?.uid, isPod, nav, container, following, previous, since]);
+  }, [activeCid, row?.uid, isPod, nav, container, following, previous, since]);
 }

@@ -5,10 +5,7 @@ description = "k7s — a Lens-style Kubernetes visual monitor"
 license = "MIT"
 authors = ["k7s"]
 edition = "2021"
-# 1.77.2 is what our dependency set actually needs (tauri-plugin-window-state
-# 2.x declares it). Leaving this at 1.77 silently resolved that plugin to a
-# v0.1.1 built for Tauri v1 — cargo downgrades rather than complains.
-rust-version = "1.77.2"
+rust-version = "1.90"
 
 # The library crate holds all app logic (commands, kube plumbing) so it can be
 # unit-tested with `cargo test`; main.rs is a thin binary that calls into it.
@@ -20,8 +17,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# The Kubernetes backend (watchers, logs, shells, forwards, errors), shared with
+# the GPUI front end in crates/k7s-gpui.
+k7s-core = { path = "../crates/k7s-core" }
+
 # --- Tauri shell ---
-tauri = { version = "2", features = [] }
+tauri = { version = "2.12", features = [] }
 tauri-plugin-shell = "2"
 # Native file-open dialog for the "Import kubeconfig" action.
 tauri-plugin-dialog = "2"
@@ -30,9 +31,8 @@ tauri-plugin-window-state = "2"
 # Writes to the system clipboard from Rust (B37): Secret values are copied by a
 # backend command so the plaintext never enters the webview.
 tauri-plugin-clipboard-manager = "2"
-# Native desktop notifications (B50): shown from Rust when a problem appears,
-# with the target carried as extra payload for click-to-navigate.
-tauri-plugin-notification = "2"
+# Native desktop notifications with activation callbacks (B50).
+tauri-plugin-notification = "2.8.1"
 # Automatic updates (B72): checks the update endpoint, verifies the manifest
 # signature against the configured public key, and downloads/installs. The
 # signing keypair is independent of Apple's Developer ID — CI signs with
@@ -59,6 +59,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+tempfile = "3"
 # RFC 6902 JSON Patch for the metadata editor (B88); kube's `jsonpatch` feature
 # enables the same crate, so this adds no new tree.
 json-patch = "4"
@@ -103,12 +104,6 @@ flate2 = "1"
 # the same crate VS Code and Lens-style terminals use) so the kubectl terminal
 # gets a proper TTY with resize support, on all three OSes.
 portable-pty = "0.9"
-
-[dev-dependencies]
-# Generates test certificates for the TLS parsing tests (B48); never in prod.
-rcgen = { version = "0.13", features = ["x509-parser"] }
-# Exposes `tauri::test::mock_app()` for the ClientManager lifecycle tests (B76).
-tauri = { version = "2", features = ["test"] }
 
 [features]
 # Reserved for future custom-protocol tweaks; kept so tauri.conf can reference it.

@@ -10,8 +10,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./ResourceTable.module.css";
 import { rowsFor, useStore } from "../../store";
+import { applicationRow, deriveApplications } from "../../lib/applications";
+import { DEFAULT_METRICS_PREFERENCES, showKindMetrics } from "../../lib/settings";
+import { withExtensionColumns } from "../../lib/extensions";
 import { useNow } from "../../hooks/useNow";
 import { useTableKeys } from "../../hooks/useTableKeys";
+import { resourceKey, useGitOps } from "../../hooks/useGitOps";
 import { isClusterScoped, kindMeta, navIdForKind } from "../../lib/kinds";
 import { sortRows } from "../../lib/sort";
 import { parseFilter, matchesFilter } from "../../lib/filter";
@@ -82,11 +86,14 @@ export function ResourceTable() {
   const sortDir = useStore((s) => s.sortDir);
   const toggleSort = useStore((s) => s.toggleSort);
   const activeRows = useStore((s) => rowsFor(s.rows, nav));
+  const inventory = useStore((s) => (nav === "applications" ? s.rows : null));
+  const customKinds = useStore((s) => s.customKinds);
   const rowsByCid = useStore((s) => s.rowsByCid);
   const problemsScope = useStore((s) => s.problemsScope);
   // All-clusters problems scope (B77): merge every connected cluster's problems,
   // each badged with a leading CLUSTER cell.
   const allRows = useMemo(() => {
+    if (inventory) return deriveApplications(inventory, customKinds).map(applicationRow);
     if (nav === "problems" && problemsScope === "all") {
       return Object.entries(rowsByCid).flatMap(([cid, rows]) =>
         (rows.problems ?? []).map((p) => ({
@@ -96,7 +103,7 @@ export function ResourceTable() {
       );
     }
     return activeRows;
-  }, [nav, problemsScope, rowsByCid, activeRows]);
+  }, [nav, problemsScope, rowsByCid, activeRows, inventory, customKinds]);
   const podMetrics = useStore((s) => s.podMetrics);
   const nodeMetrics = useStore((s) => s.nodeMetrics);
   const podRows = useStore((s) => s.rows.pods);
@@ -105,8 +112,8 @@ export function ResourceTable() {
   const selection = useStore((s) => s.selection);
   const setSelection = useStore((s) => s.setSelection);
   const clearSelection = useStore((s) => s.clearSelection);
+  const closeDetail = useStore((s) => s.closeDetail);
   const navigateTo = useStore((s) => s.navigateTo);
-  const customKinds = useStore((s) => s.customKinds);
   // B74-L: per-kind watcher health + cluster staleness, for the banner above the
   // retained rows.
   const health = useStore((s) => s.watcherHealth[nav]);
@@ -121,9 +128,6 @@ export function ResourceTable() {
   const banner = useMemo(() => {
     // B90: the cluster doesn't serve this kind's API — a neutral notice, never
     // an error banner or a fake zero count.
-    if (health?.state === "unsupported") {
-      return <div className={styles.empty}>unsupported on this cluster</div>;
-    }
     if (health?.state === "forbidden") {
       return (
         <HealthBanner
@@ -160,10 +164,21 @@ export function ResourceTable() {
   }, [health, clusterStatus, nav, retryKind, retryCluster]);
 
   const meta = kindMeta(nav, customKinds);
-  const columns =
-    nav === "problems" && problemsScope === "all"
-      ? ["CLUSTER", ...(meta?.columns ?? [])]
-      : (meta?.columns ?? []);
+  const gitOps = useGitOps(nav);
+  const showSync = allRows.some((row) => gitOps.has(resourceKey(row.name, row.namespace)));
+  const columns = useMemo(() => {
+    const base = meta?.columns ?? [];
+    if (nav === "problems" && problemsScope === "all") return ["CLUSTER", ...base];
+    return showSync ? [...base, "SYNC"] : base;
+  }, [meta?.columns, nav, problemsScope, showSync]);
+  const syncedRows = useMemo(() => {
+    if (!showSync) return allRows;
+    return allRows.map((row) => {
+      const status = gitOps.get(resourceKey(row.name, row.namespace))?.status;
+      const tone = status === "OutOfSync" ? "warn" as const : status === "Synced" ? "ok" as const : "muted" as const;
+      return { ...row, cells: [...row.cells, { text: status ?? "—", tone }] };
+    });
+  }, [allRows, gitOps, showSync]);
 
   // B87: the per-{cid, kind} column config → the rendered column descriptor. The
   // filter below keeps the FULL base `columns` (status=… still works when STATUS
@@ -171,7 +186,16 @@ export function ResourceTable() {
   const columnPrefs = useStore((s) =>
     s.activeCid ? s.columnPrefsByCid[s.activeCid]?.[nav] : undefined,
   );
-  const refs = useMemo(() => resolveColumns(columns, columnPrefs), [columns, columnPrefs]);
+  const extensions = useStore((s) => s.extensions);
+  const showMetrics = useStore((s) =>
+    showKindMetrics(nav, s.metricsPreferencesByCid[s.activeCid ?? ""] ?? DEFAULT_METRICS_PREFERENCES),
+  );
+  const refs = useMemo(() => {
+    const ordered = resolveColumns(columns, withExtensionColumns(extensions, nav, columnPrefs));
+    return showMetrics ? ordered : ordered.filter((column) =>
+      column.baseIndex === null || !["CPU", "MEM", "MEMORY"].includes(column.name),
+    );
+  }, [columns, columnPrefs, extensions, nav, showMetrics]);
   const renderedColumns = useMemo(() => refs.map((r) => r.name), [refs]);
   const hasWidths = columnPrefs ? Object.keys(columnPrefs.widths).length > 0 : false;
 
@@ -207,6 +231,10 @@ export function ResourceTable() {
         if (target) navigateTo(target);
         return;
       }
+      if (nav === "applications") {
+        selectRow(row);
+        return;
+      }
       const range = mods?.shiftKey ?? false;
       const toggle = (mods?.metaKey ?? false) || (mods?.ctrlKey ?? false);
       if (range || toggle) {
@@ -221,7 +249,7 @@ export function ResourceTable() {
 
   const parsed = useMemo(() => parseFilter(tableFilter), [tableFilter]);
   const rows: DisplayRow[] = useMemo(() => {
-    const filtered = allRows.filter((r) => {
+    const filtered = syncedRows.filter((r) => {
       if (!isClusterScoped(nav, customKinds) && namespace !== "all" && r.namespace !== namespace) {
         return false;
       }
@@ -235,7 +263,7 @@ export function ResourceTable() {
     return sortCol === null ? display : sortRows(display, sortCol, sortDir, now);
   }, [
     nav,
-    allRows,
+    syncedRows,
     namespace,
     parsed,
     podMetrics,
@@ -259,6 +287,12 @@ export function ResourceTable() {
     if (pruned !== selection) setSelection(pruned);
   }, [orderedUids, selection, setSelection]);
 
+  useEffect(() => {
+    if (nav === "applications" && selectedUid && !allRows.some((row) => row.uid === selectedUid)) {
+      closeDetail();
+    }
+  }, [nav, selectedUid, allRows, closeDetail]);
+
   // ---- row context menu (B39) ----
   const [menuAt, setMenuAt] = useState<ContextMenuAt | null>(null);
   const [menuError, setMenuError] = useState<string | null>(null);
@@ -270,7 +304,7 @@ export function ResourceTable() {
 
   const onRowContextMenu = useCallback(
     (e: React.MouseEvent, row: Row) => {
-      if (nav === "events" || nav === "problems") return;
+      if (nav === "events" || nav === "problems" || nav === "applications") return;
       e.preventDefault();
       setSelection(selectionForContextMenu(useStore.getState().selection, row.uid));
       setMenuError(null);
@@ -309,6 +343,13 @@ export function ResourceTable() {
     revealRow(rows.findIndex((d) => d.row.uid === selectedUid));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUid, nav]);
+
+  if (health?.state === "unsupported") {
+    return <div className={styles.empty} role="status">unsupported on this cluster</div>;
+  }
+  if (health?.state === "starting" && baseRows.length === 0) {
+    return <div className={styles.empty} role="status">loading resources…</div>;
+  }
 
   return (
     <div className={styles.container}>
@@ -361,7 +402,9 @@ export function ResourceTable() {
         </table>
         {rows.length === 0 && (
           <div className={styles.empty}>
-            {nav === "problems" ? "nothing wrong — cluster looks healthy" : "no resources match filter"}
+            {nav === "problems" ? "nothing wrong — cluster looks healthy"
+              : nav === "applications" ? "no applications match this view"
+              : "no resources match filter"}
           </div>
         )}
         {/* B84: announce the visible row count as it changes with the

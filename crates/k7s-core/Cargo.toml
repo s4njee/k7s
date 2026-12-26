@@ -1,0 +1,54 @@
+[package]
+name = "k7s-core"
+description = "k7s's Kubernetes backend, shared by the Tauri and GPUI front ends"
+version = "0.6.0"
+license = "MIT"
+edition = "2021"
+rust-version = "1.77.2"
+publish = false
+
+[dependencies]
+# --- Kubernetes ---
+# `kube` gives us the typed client, config parsing, and the watcher/reflector runtime.
+kube = { version = "0.99", features = ["client", "config", "runtime", "ws", "jsonpatch"] }
+json-patch = "4"
+# `k8s-openapi` provides the typed resource structs. The feature gate pins the API
+# surface; `latest` tracks the newest Kubernetes release supported by the crate.
+k8s-openapi = { version = "0.24", features = ["latest"] }
+
+# --- Serialization ---
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+# Parses the *public* x509 certificate of a kubernetes.io/tls Secret (B48). The
+# private key is never touched.
+x509-parser = "0.18"
+
+# --- Async runtime & stream helpers ---
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "io-util", "net", "process"] }
+futures = "0.3"
+
+# HTTP client for scraping node-exporter over a port-forward (B27). See
+# src-tauri/Cargo.toml for why it uses `rustls-no-provider`.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+
+# --- Errors & logging ---
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+regex = "1"
+
+# --- Time, raw HTTP and encodings ---
+chrono = { version = "0.4", features = ["serde"] }
+http = "1"
+base64 = "0.22"
+flate2 = "1"
+
+# --- Local terminal pty (B82) ---
+portable-pty = "0.9"
+tempfile = "3"
+fs4 = "1.1"
+
+[dev-dependencies]
+# Generates test certificates for the TLS parsing tests (B48); never in prod.
+rcgen = { version = "0.13", features = ["x509-parser"] }

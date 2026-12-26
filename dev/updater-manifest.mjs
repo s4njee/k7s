@@ -22,7 +22,7 @@
  *     --map linux-x86_64='k7s_*_amd64.AppImage' \
  *     -o latest.json
  *
- * `--map target=glob` — the glob (only `*` is special) matches the basename of a
+ * `--map target[:format]=glob` — the glob (only `*` is special) matches the basename of a
  * `*.sig` file under `--sig-dir`; the matched artifact name becomes the URL
  * path. `--tag` is the release tag (e.g. v0.5.0); it defaults to `--version`.
  * `--notes` overrides the changelog lookup. Missing anything exits non-zero so
@@ -30,7 +30,7 @@
  */
 
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 function parseArgs(argv) {
   const args = { map: [] };
@@ -97,23 +97,31 @@ const sigs = findSigFiles(sigDir); // full paths; matched on basename
 const notes = args.notes ?? changelogNotes(version, args.changelog ?? "CHANGELOG.md");
 
 const platforms = {};
+const formats = new Set(["app", "appimage", "nsis", "wix"]);
 for (const map of args.map) {
   const eq = map.indexOf("=");
-  const target = map.slice(0, eq);
+  const [target, format, extra] = map.slice(0, eq).split(":");
   const pattern = map.slice(eq + 1);
+  if (eq < 1 || !target || !pattern || extra !== undefined || (format !== undefined && !formats.has(format))) {
+    throw new Error(`invalid platform mapping: ${map}`);
+  }
+  if (Object.hasOwn(platforms, target)) throw new Error(`duplicate platform: ${target}`);
   const re = globToRegExp(`${pattern}.sig`);
-  const sigPath = sigs.find((p) => re.test(p.split("/").pop()));
-  if (!sigPath) {
+  const matches = sigs.filter((path) => re.test(basename(path)));
+  if (matches.length !== 1) {
     console.error(
-      `no .sig under ${sigDir} matches '${pattern}.sig' for platform ${target}; ` +
-        `found: ${sigs.length ? sigs.map((p) => p.split("/").pop()).join(", ") : "(none)"}`,
+      `expected one .sig under ${sigDir} matching '${pattern}.sig' for ${target}, found ${matches.length}`,
     );
     process.exit(1);
   }
-  const artifact = sigPath.split("/").pop().replace(/\.sig$/, "");
+  const [sigPath] = matches;
+  const artifact = basename(sigPath, ".sig");
+  const signature = readFileSync(sigPath, "utf8").trim();
+  if (!signature) throw new Error(`empty package signature: ${sigPath}`);
   platforms[target] = {
-    signature: readFileSync(sigPath, "utf8").trim(),
-    url: `https://github.com/${repo}/releases/download/${tag}/${artifact}`,
+    signature,
+    url: `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(artifact)}`,
+    ...(format ? { format } : {}),
   };
 }
 

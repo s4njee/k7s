@@ -1,0 +1,23 @@
+# Connect to a local kind cluster
+
+Install `kind`, a container provider and `kubectl` using the [kind quick start](https://kind.sigs.k8s.io/docs/user/quick-start/). Create a disposable cluster:
+
+```bash
+kind create cluster --name k7s-local
+kubectl --context kind-k7s-local get nodes
+```
+
+In k7s, select `kind-k7s-local` in the cluster switcher. If its kubeconfig sits outside your usual configuration, choose **Import kubeconfig** from the cluster menu.
+
+## Use the repository fixture
+
+From the repository root, run the following with a local container provider. The fixture script selects `kind-k7s-dev` as the kubectl context and creates sample workloads in `prod`, `staging` and `monitoring`.
+
+```bash
+./dev/cluster/up.sh --metrics
+./dev/cluster/helm-fixture.sh
+```
+
+The fixture's metrics-server configuration uses kind-specific kubelet TLS settings. Use that fixture only on a disposable local cluster. For Gateway views, run `./dev/cluster/gateway-fixture.sh`. Both the Helm and Gateway fixtures are optional. See [Metrics](../features/metrics) for Prometheus history.
+
+`./dev/cluster/down.sh` deletes the `k7s-dev` fixture cluster. Use `kind delete cluster --name k7s-local` when finished with the empty cluster.

@@ -15,6 +15,7 @@
  * row/table plumbing as the rest.
  */
 export type ResourceKind =
+  | "applications"
   | "pods"
   | "deployments"
   | "replicasets"
@@ -142,7 +143,7 @@ export interface Cell {
    * When "age", the UI formats `text` (an ISO timestamp) into a k8s-style age
    * ("4d2h") and re-renders it on a periodic tick instead of showing it literally.
    */
-  format?: "age";
+  format?: "age" | "cel";
   /**
    * Optional numeric sort key for columns whose display text can't be compared
    * directly (CPU/MEM, where "3.2Gi" and "486Mi" don't order lexically). Most
@@ -222,12 +223,27 @@ export interface Row {
   annotations?: Record<string, string>;
   /** A workload's pod selector (matchLabels), for the "view pods" jump (B33). */
   selector?: Record<string, string>;
+  /** UIDs of owning resources on the same cluster. */
+  owners?: string[];
   /** Present only on Event rows: the object the event is about (B33). */
   involved?: InvolvedRef;
   /** Job status beyond the cells, for the problems view (B32). */
   job?: { failed: boolean };
   /** CronJob state beyond the cells: whether the schedule is suspended (B47). */
   cron?: { suspended: boolean };
+  /** Resource identities and sync status reported by a GitOps controller. */
+  managedResources?: ManagedResource[];
+}
+
+export type SyncStatus = "Unknown" | "Synced" | "OutOfSync";
+
+export interface ManagedResource {
+  group: string;
+  kind: string;
+  namespace: string;
+  name: string;
+  status: SyncStatus;
+  nav: string | null;
 }
 
 /** A Kubernetes Event as shown in the detail panel's Events tab. */
@@ -347,6 +363,8 @@ export interface LogLine {
   /** Normalized level; "" when no level could be detected. */
   level: "" | "DEBUG" | "INFO" | "WARN" | "ERROR";
   msg: string;
+  /** Backend-generated identifier for equivalent log messages. */
+  pattern?: string;
   /** Source container — set only when streaming all containers (B7). */
   container?: string;
   /** Source pod — set only on a workload log bundle (B31). */
@@ -440,6 +458,126 @@ export interface YamlDiff {
   proposed: string;
 }
 
+export interface HelmRepository {
+  name: string;
+  url: string;
+}
+
+export type HelmRepositoryEdit =
+  | { type: "add"; name: string; url: string }
+  | { type: "remove"; name: string }
+  | { type: "refresh" };
+
+export interface HelmChartVersion {
+  name: string;
+  version: string;
+  appVersion: string;
+  description: string;
+}
+
+export interface HelmReleaseRequest {
+  operation: "install" | "upgrade";
+  name: string;
+  chart: string;
+  version: string;
+  values: string;
+}
+
+export interface HelmPreview extends YamlDiff {
+  id: number;
+}
+
+export interface HelmWorkflow {
+  pickExecutable(): Promise<string | null>;
+  repositories(executable: string | null): Promise<HelmRepository[]>;
+  editRepository(executable: string | null, edit: HelmRepositoryEdit): Promise<HelmRepository[]>;
+  search(executable: string | null, query: string): Promise<HelmChartVersion[]>;
+  chart(executable: string | null, chart: string, version: string): Promise<{ readme: string; values: string }>;
+  preview(executable: string | null, cid: string, namespace: string, request: HelmReleaseRequest): Promise<HelmPreview>;
+  apply(cid: string, id: number): Promise<{ version: number }>;
+  discard(id: number): Promise<void>;
+}
+
+export interface PrometheusService {
+  namespace: string;
+  name: string;
+  port: number;
+}
+
+export interface PrometheusProbe {
+  source: PrometheusService;
+  targets: number;
+  upTargets: number;
+}
+
+export interface MetricsStackManifest {
+  version: string;
+  namespace: string;
+  objects: Array<{ kind: string; name: string; namespace: string | null }>;
+}
+
+export interface MetricsWorkflow {
+  sources(cid: string): Promise<PrometheusService[]>;
+  probe(cid: string, source: string | null): Promise<PrometheusProbe>;
+  previewStack(
+    cid: string, namespace: string, scrapeSeconds: number, executable: string | null,
+  ): Promise<MetricsStackManifest & { preview: HelmPreview }>;
+  installedStack(cid: string, namespace: string): Promise<MetricsStackManifest | null>;
+  removeStack(cid: string, namespace: string, executable: string | null): Promise<void>;
+}
+
+export interface ResourceTemplate {
+  name: string;
+  yaml: string;
+}
+
+export interface TemplateParameter {
+  name: string;
+  numeric: boolean;
+}
+
+export interface RecentCreate {
+  cid: string;
+  createdMs: number;
+  resources: string[];
+  yaml: string;
+}
+
+export interface TemplateLibrary {
+  bundled: ResourceTemplate[];
+  saved: ResourceTemplate[];
+  recent: RecentCreate[];
+  draft: string | null;
+}
+
+export interface CreatedDocument {
+  index: number;
+  id: string | null;
+  kind: string;
+  name: string;
+  apiVersion: string;
+  namespace: string | null;
+  current: string;
+  proposed: string | null;
+  created: { kind: string; name: string; namespace: string | null; nav: NavTarget | null } | null;
+  error: ErrorEnvelope | null;
+  skipped: boolean;
+}
+
+export interface TemplateWorkflow {
+  library(cid: string): Promise<TemplateLibrary>;
+  save(name: string, yaml: string, replace: boolean): Promise<ResourceTemplate>;
+  import(): Promise<ResourceTemplate | null>;
+  export(name: string, yaml: string): Promise<boolean>;
+  parameters(yaml: string): Promise<TemplateParameter[]>;
+  render(yaml: string, parameters: Record<string, string>): Promise<string>;
+  draft(cid: string, yaml: string): Promise<void>;
+  create(cid: string, namespace: string, yaml: string, dryRun: boolean, completed: string[]): Promise<{
+    documents: CreatedDocument[];
+    historySaved: boolean;
+  }>;
+}
+
 export interface Properties {
   sections: Section[];
 }
@@ -468,6 +606,8 @@ export interface TopologyEdge {
 export interface Topology {
   nodes: TopologyNode[];
   edges: TopologyEdge[];
+  /** Additional application resources beyond the graph's display limit. */
+  omitted?: number;
 }
 
 /** Persisted UI preferences (B11) — where the user left off. */
@@ -490,6 +630,7 @@ export interface Prefs {
   /** Per-cluster rail colour + default namespace (B77). */
   clusterColors?: Record<string, string> | null;
   clusterNamespaces?: Record<string, string> | null;
+  metricsPreferencesByCid?: Record<string, import("../lib/settings").MetricsPreferences> | null;
   // ---- settings (B23) ----
   // Flat rather than nested so an older prefs.json keeps loading: serde and
   // JSON.parse both just leave absent fields undefined, and sanitizeSettings
@@ -560,7 +701,9 @@ export interface SavedView {
   sortDir: "asc" | "desc";
   /** Only meaningful for kind === "problems". */
   problemsScope?: "active" | "all";
-  /** B87 forward-compat: the kind's visible columns at save time (static today). */
+  /** The column configuration at save time. */
+  columnPrefs?: ColumnPrefs;
+  /** Base order stored by older versions. */
   columns?: string[];
 }
 
@@ -588,10 +731,8 @@ export interface ForwardPreset {
  * to a table's columns by the user and evaluated on the frontend against the
  * store row (no backend queries). Shared with B85's declarative column schema.
  */
-export type CustomColumn =
-  | { id: string; type: "label"; name: string; key: string }
-  | { id: string; type: "annotation"; name: string; key: string }
-  | { id: string; type: "jsonpath"; name: string; path: string };
+export type { CustomColumn } from "../../packages/k7s-extension-api";
+import type { CustomColumn } from "../../packages/k7s-extension-api";
 
 /**
  * Per-{cid, kind} column configuration (B87): which base columns are hidden,
@@ -766,6 +907,8 @@ export interface PodPoint {
 }
 
 export interface NodeSample {
+  /** Set locally for Prometheus points, so changing source keeps live samples. */
+  historical?: boolean;
   /** Epoch milliseconds — the x axis. */
   ts: number;
   /** Busy CPU across all cores, 0–100. */
@@ -795,6 +938,10 @@ export type Unsub = () => void;
  * The full provider contract. See file header for the two implementations.
  */
 export interface DataProvider {
+  readonly helm?: HelmWorkflow;
+  readonly templates?: TemplateWorkflow;
+  readonly metrics?: MetricsWorkflow;
+  readonly extensions?: import("../lib/extensions").ExtensionWorkflow;
   // ---- one-shot commands ----
   /** The switcher list: default kubeconfig contexts plus any imported ones. */
   listContexts(): Promise<ContextInfo[]>;
@@ -975,7 +1122,7 @@ export interface DataProvider {
    * empty list when the cluster has no Prometheus we recognise — that's the
    * normal no-history case, not a failure, and the live scraper covers it.
    */
-  nodeHistory(node: string): Promise<NodeSample[]>;
+  nodeHistory(node: string, source?: string | null, cid?: string): Promise<NodeSample[]>;
 
   /**
    * Backfill a pod's CPU/MEM history for the detail-header sparklines (B44),
@@ -983,10 +1130,10 @@ export interface DataProvider {
    * to an empty list when the cluster has no Prometheus — the header then
    * renders exactly as before, with nothing surfaced as an error.
    */
-  podHistory(namespace: string, name: string): Promise<PodPoint[]>;
-  watchNodeStats(node: string): Promise<void>;
+  podHistory(namespace: string, name: string, source?: string | null, cid?: string): Promise<PodPoint[]>;
+  watchNodeStats(node: string, cid?: string): Promise<void>;
   /** Stop scraping a node (idempotent). */
-  unwatchNodeStats(node: string): Promise<void>;
+  unwatchNodeStats(node: string, cid?: string): Promise<void>;
 
   /**
    * Start feeding per-pod usage samples for the pod keyed "namespace/name",
@@ -1009,9 +1156,9 @@ export interface DataProvider {
    * Start watching a custom kind. Called when the user opens it — watchers are
    * lazy because a cluster can define hundreds of CRDs. Safe to call twice.
    */
-  watchCustomKind(id: string): Promise<void>;
+  watchCustomKind(id: string, cid: string): Promise<void>;
   /** Stop watching a custom kind (idempotent). Called when navigating away. */
-  unwatchCustomKind(id: string): Promise<void>;
+  unwatchCustomKind(id: string, cid: string): Promise<void>;
 
   // ---- push subscriptions (return an unsubscribe fn) ----
   /**
@@ -1019,6 +1166,8 @@ export interface DataProvider {
    * app opens its settings dialog on it. No payload.
    */
   onOpenSettings(cb: () => void): Unsub;
+  /** The user activated a specific native problem notification. */
+  onProblemNotificationOpen(cb: (cid: string, ref: ResourceRef) => void): Unsub;
   /** Cluster callbacks lead with the cid (B77) — every provider event is routed
    *  to the cluster it came from, and the store retains per-cid data. */
   onResourceUpdate(cb: (cid: string, kind: KindId, update: RowUpdate) => void): Unsub;
@@ -1122,9 +1271,9 @@ export interface DataProvider {
    */
   /** Start a port-forward to `ref.remotePort`, optionally pinned to a specific
    *  local port (B89 — None lets the OS pick one). */
-  startPortForward(ref: ResourceRef, remotePort: number, localPort?: number): Promise<ForwardInfo>;
+  startPortForward(ref: ResourceRef, remotePort: number, localPort?: number, cid?: string): Promise<ForwardInfo>;
   stopPortForward(id: string): Promise<void>;
-  listPortForwards(): Promise<ForwardInfo[]>;
+  listPortForwards(cid?: string): Promise<ForwardInfo[]>;
   /** Active forwards, pushed on add/remove/failure (B16). */
   onForwards(cb: (cid: string, forwards: ForwardInfo[]) => void): Unsub;
 }

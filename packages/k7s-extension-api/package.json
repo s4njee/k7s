@@ -1,0 +1,7 @@
+{
+  "name": "k7s-extension-api",
+  "version": "1.0.0",
+  "license": "MIT",
+  "types": "index.d.ts",
+  "files": ["index.d.ts", "README.md"]
+}

@@ -11,6 +11,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { useStore } from "../store";
 import { connectAll, resetStore, subscribeProvider } from "../test/bootstrap";
 import type { Row } from "../providers/types";
+import { buildPalette } from "../lib/palette";
+import type { SavedView } from "../lib/views";
 
 let off: (() => void) | undefined;
 beforeEach(() => {
@@ -25,6 +27,14 @@ const webStatus = (rows: Row[]): string | undefined =>
   rows.find((r) => r.name === WEB)?.cells[7].text;
 
 describe("background-cluster isolation (B83)", () => {
+  it("preserves startup preferences when the first cluster becomes active", () => {
+    useStore.setState({ nav: "configmaps", namespace: "staging", showTimestamps: false });
+    useStore.getState().setActiveCid("freya");
+    expect(useStore.getState()).toMatchObject({ nav: "configmaps", namespace: "staging", showTimestamps: false });
+    useStore.getState().setActiveCid("odin-staging");
+    expect(useStore.getState().showTimestamps).toBe(false);
+  });
+
   it("each connected cluster keeps its own rows, and switching swaps the view", async () => {
     await connectAll(["freya", "odin-staging"]);
     const store = useStore.getState();
@@ -99,5 +109,33 @@ describe("background-cluster isolation (B83)", () => {
     expect(useStore.getState().detailByCid["odin-staging"].selectedRow?.cells[7].text).toBe(
       "CrashLoopBackOff",
     );
+  });
+
+  it("drops a removed Gateway kind from retained navigation and hides its saved view", async () => {
+    await connectAll(["freya", "odin-staging"]);
+    const store = useStore.getState();
+    const kind = "gateway.networking.k8s.io/httproutes";
+    const view: SavedView = {
+      id: "gateway-fixture", name: "Gateway fixture", kind, namespace: "staging",
+      filter: "", sortColName: null, sortDir: "asc",
+    };
+    store.setCustomKinds("freya", [{
+      id: kind, group: "gateway.networking.k8s.io", version: "v1",
+      kind: "HTTPRoute", plural: "httproutes", namespaced: true,
+    }]);
+    const row = { uid: "route-1", name: "fixture", namespace: "staging", cells: [] };
+    store.setRows("freya", kind, [row]);
+    store.jumpTo(kind, row);
+    store.setActiveCid("odin-staging");
+    store.setCustomKinds("freya", []);
+    store.setActiveCid("freya");
+
+    const current = useStore.getState();
+    expect(current.nav).toBe("overview");
+    expect(current.selectedRow).toBeNull();
+    expect(current.rows[kind]).toBeUndefined();
+    expect(buildPalette("view: Gateway fixture", { ...current, savedViews: [view] })).toEqual([]);
+    current.applyView(view);
+    expect(useStore.getState().nav).toBe("overview");
   });
 });

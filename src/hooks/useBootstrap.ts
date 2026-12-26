@@ -9,15 +9,40 @@
 
 import { useEffect } from "react";
 import { getProvider, IS_DEMO } from "../providers";
+import type { Prefs } from "../providers/types";
 import { useStore } from "../store";
 import { connectTo } from "../lib/connect";
 import { errDisplay } from "../lib/errors";
 import { isCustomKind, KIND_META } from "../lib/kinds";
 import { sanitizeSettings } from "../lib/settings";
 
+function preferencesFromStore(state: ReturnType<typeof useStore.getState>) {
+  return {
+    context: state.activeCid,
+    nav: state.nav,
+    namespace: state.namespace,
+    showTimestamps: state.showTimestamps,
+    importedFiles: state.importedFiles,
+    bookmarks: state.bookmarksByContext,
+    savedViews: state.savedViewsByCid,
+    columnPrefs: state.columnPrefsByCid,
+    forwardPresets: state.forwardPresetsByCid,
+    clusterColors: state.clusterColors,
+    clusterNamespaces: state.clusterNamespaces,
+    metricsPreferencesByCid: state.metricsPreferencesByCid,
+    ...state.settings,
+  } satisfies Prefs;
+}
+
 export function useBootstrap(): void {
   useEffect(() => {
     const provider = getProvider();
+    let disposed = false;
+    void provider.extensions?.list(false).then((extensions) => {
+      if (!disposed) useStore.setState({ extensions });
+    }).catch((error) => {
+      if (!disposed) useStore.setState((state) => ({ extensions: { ...state.extensions, error: errDisplay(error) } }));
+    });
     const {
       setRows,
       setRowsDelta,
@@ -84,6 +109,30 @@ export function useBootstrap(): void {
       provider.onPodStats(addPodSample),
     ];
 
+    let hydrated = false;
+    let saveTimer: ReturnType<typeof setTimeout> | undefined;
+    let pending: Prefs = {};
+    const queueSave = (changes: Prefs) => {
+      if (IS_DEMO || disposed) return;
+      Object.assign(pending, changes);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        const changes = pending;
+        pending = {};
+        void provider.savePrefs(changes);
+      }, 500);
+    };
+    const unsubSave = useStore.subscribe((state, previous) => {
+      if (!hydrated || IS_DEMO) return;
+      const current = preferencesFromStore(state);
+      const old = preferencesFromStore(previous);
+      const keys = Object.keys(current) as (keyof typeof current)[];
+      const changes = keys.filter((key) => !Object.is(current[key], old[key]));
+      if (changes.length) {
+        queueSave(Object.fromEntries(changes.map((key) => [key, current[key]])));
+      }
+    });
+
     // Discover contexts, restore saved preferences, then connect (B11).
     void (async () => {
       try {
@@ -96,6 +145,7 @@ export function useBootstrap(): void {
           // deleted kubeconfig prunes itself instead of warning forever.
           const alive = await provider.restoreImports(prefs.importedFiles);
           useStore.getState().setImportedFiles(alive);
+          if (alive.length !== prefs.importedFiles.length) queueSave({ importedFiles: alive });
         }
 
         const contexts = await provider.listContexts();
@@ -120,8 +170,8 @@ export function useBootstrap(): void {
             nodeShellImage: prefs.nodeShellImage ?? undefined,
           });
           // Custom kinds aren't in KIND_META and aren't discovered yet at this
-          // point, so accept any custom-looking id; if this cluster turns out not
-          // to have that CRD, the table just renders empty (B15).
+          // point, so accept a custom-looking id until the catalog confirms
+          // the kind is available.
           if (prefs.nav && (prefs.nav in KIND_META || isCustomKind(prefs.nav))) {
             restore.nav = prefs.nav;
           }
@@ -141,9 +191,11 @@ export function useBootstrap(): void {
           // Per-cluster rail colour + default namespace (B77).
           if (prefs.clusterColors) restore.clusterColors = prefs.clusterColors;
           if (prefs.clusterNamespaces) restore.clusterNamespaces = prefs.clusterNamespaces;
+          if (prefs.metricsPreferencesByCid) restore.metricsPreferencesByCid = prefs.metricsPreferencesByCid;
           if (Object.keys(restore).length) useStore.setState(restore);
         }
 
+        hydrated = true;
         // Prefer the saved context if it still exists, else the current-context.
         const saved = prefs?.context ? contexts.find((c) => c.name === prefs.context) : undefined;
         const target = saved ?? contexts.find((c) => c.current) ?? contexts[0];
@@ -153,48 +205,15 @@ export function useBootstrap(): void {
         }
         await connectTo(target.name);
       } catch (e) {
+        hydrated = true;
         // The typed error envelope (B74-L): show the safe message, never a raw
         // backend string.
         setConnection("", { phase: "error", error: errDisplay(e) });
       }
     })();
 
-    // Persist relevant state changes (debounced). No-op in demo mode.
-    let saveTimer: ReturnType<typeof setTimeout> | undefined;
-    let lastSaved = "";
-    const unsubSave = IS_DEMO
-      ? () => {}
-      : useStore.subscribe((s) => {
-          const prefs = {
-            context: s.activeCid,
-            nav: s.nav,
-            namespace: s.namespace,
-            showTimestamps: s.showTimestamps,
-            // Persisted so imported contexts survive a relaunch (B17).
-            importedFiles: s.importedFiles,
-            // Bookmarks keyed by context (B56).
-            bookmarks: s.bookmarksByContext,
-            // Saved views keyed by context (B60).
-            savedViews: s.savedViewsByCid,
-            // Column config keyed by {cluster, kind} (B87).
-            columnPrefs: s.columnPrefsByCid,
-            // Port-forward presets keyed by cluster (B89).
-            forwardPresets: s.forwardPresetsByCid,
-            // Per-cluster rail colour + default namespace (B77).
-            clusterColors: s.clusterColors,
-            clusterNamespaces: s.clusterNamespaces,
-            // Settings (B23). The backend reads the poll intervals and shell
-            // command straight out of this same file.
-            ...s.settings,
-          };
-          const key = JSON.stringify(prefs);
-          if (key === lastSaved) return;
-          lastSaved = key;
-          clearTimeout(saveTimer);
-          saveTimer = setTimeout(() => void provider.savePrefs(prefs), 500);
-        });
-
     return () => {
+      disposed = true;
       for (const off of unsubs) off();
       unsubSave();
       clearTimeout(saveTimer);

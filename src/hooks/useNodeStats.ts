@@ -18,23 +18,21 @@ import { errDisplay } from "../lib/errors";
 export function useNodeStats(node: string | undefined): void {
   const phase = useStore((s) => s.connection.phase);
   const activeCid = useStore((s) => s.activeCid);
+  const source = useStore((s) => s.metricsPreferencesByCid[s.activeCid ?? ""]?.source ?? null);
 
   useEffect(() => {
-    if (!node || phase !== "connected") return;
-
+    if (!node || phase !== "connected" || !activeCid) return;
     const provider = getProvider();
-    const cid = activeCid ?? "";
     let cancelled = false;
-
     // Backfill from Prometheus first (B38) so the charts open populated instead
     // of drawing themselves one point at a time. Best-effort by design: a cluster
     // without Prometheus returns nothing and the live scraper below is unchanged,
     // which is exactly B27's behaviour.
     void provider
-      .nodeHistory(node)
+      .nodeHistory(node, source, activeCid)
       .then((history) => {
         if (!cancelled) {
-          useStore.getState().seedNodeSamples(cid, node, history);
+          useStore.getState().seedNodeSamples(activeCid, node, history);
         }
       })
       .catch(() => {
@@ -42,18 +40,25 @@ export function useNodeStats(node: string | undefined): void {
         // scrape is the source of truth and reports its own failures.
       });
 
-    void provider.watchNodeStats(node).catch((e) => {
+    return () => { cancelled = true; };
+  }, [node, phase, activeCid, source]);
+
+  useEffect(() => {
+    if (!node || phase !== "connected" || !activeCid) return;
+    let cancelled = false;
+    const provider = getProvider();
+    void provider.watchNodeStats(node, activeCid).catch((e) => {
       // Non-fatal: the tab shows why it has no plots. The backend reports most
       // failures (no exporter, forward refused) through onNodeStatsError instead,
       // since they happen after this call has returned.
       if (!cancelled) {
-        useStore.getState().setNodeStatsError(cid, node, errDisplay(e));
+        useStore.getState().setNodeStatsError(activeCid, node, errDisplay(e));
       }
     });
 
     return () => {
       cancelled = true;
-      void provider.unwatchNodeStats(node).catch(() => {
+      void provider.unwatchNodeStats(node, activeCid).catch(() => {
         // Best-effort: the backend also drops scrapers on reset.
       });
     };

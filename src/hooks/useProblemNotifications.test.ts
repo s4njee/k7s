@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { dueProblems, NOTIFY_COOLDOWN } from "./useProblemNotifications";
+import { dueProblems, NOTIFY_COOLDOWN, trackProblemTransitions } from "./useProblemNotifications";
 import type { Row } from "../providers/types";
 
 const NOW = 1_000_000_000_000;
@@ -50,4 +50,26 @@ describe("dueProblems", () => {
     );
     expect(out.map((r) => r.uid)).toEqual(["p2"]);
   });
+
+  it("coalesces a Pod failure and several Event rows about the same Pod", () => {
+    const ref = { kind: "Pod", namespace: "fixture", name: "app" };
+    const pod = { ...problem("pod-row"), involved: ref };
+    const events = ["first-event", "second-event"].map((uid) => ({
+      ...problem(uid),
+      involved: { ...ref, apiVersion: "v1" },
+    }));
+    const other = { ...problem("other-pod"), involved: { ...ref, namespace: "other" } };
+    expect(dueProblems([pod, ...events, other], new Set(), new Map(), NOW, NOTIFY_COOLDOWN))
+      .toEqual([pod, other]);
+  });
+});
+
+it("keeps a focused Pod failure quiet if it briefly recovers and recurs in the background", () => {
+  const tracker = { previous: null, lastHandled: new Map<string, number>() };
+  const foreground = problem("foreground");
+  const background = problem("background");
+  expect(trackProblemTransitions([], tracker, NOW, true)).toEqual([]);
+  expect(trackProblemTransitions([foreground], tracker, NOW + 1, true)).toEqual([]);
+  expect(trackProblemTransitions([], tracker, NOW + 2, false)).toEqual([]);
+  expect(trackProblemTransitions([foreground, background], tracker, NOW + 3, false)).toEqual([background]);
 });

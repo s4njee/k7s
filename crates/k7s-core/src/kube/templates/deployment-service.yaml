@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "${name}"
+  namespace: "${namespace}"
+spec:
+  replicas: "${replicas:int}"
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "${name}"
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "${name}"
+    spec:
+      containers:
+        - name: app
+          image: "${image}"
+          ports:
+            - containerPort: "${port:int}"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: "${name}"
+  namespace: "${namespace}"
+spec:
+  selector:
+    app.kubernetes.io/name: "${name}"
+  ports:
+    - port: "${port:int}"
+      targetPort: "${port:int}"

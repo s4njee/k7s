@@ -4,7 +4,7 @@
 
 import type { StateCreator } from "zustand";
 import type { AppState, DataActions, DataSliceState, RowMap } from "./types";
-import { KIND_ORDER } from "../lib/kinds";
+import { isCustomKind, KIND_ORDER } from "../lib/kinds";
 import { deriveProblems } from "../lib/problems";
 import { DEFAULT_SETTINGS } from "../lib/settings";
 import { cachedTheme, prefersDark } from "../lib/theme";
@@ -120,10 +120,36 @@ export const createDataSlice: StateCreator<
     }),
 
   setCustomKinds: (cid, kinds) =>
-    set((s) => ({
-      customKindsByCid: { ...s.customKindsByCid, [cid]: kinds },
-      ...(cid === s.activeCid ? { customKinds: kinds } : {}),
-    })),
+    set((s) => {
+      const patch: Partial<AppState> = { customKindsByCid: { ...s.customKindsByCid, [cid]: kinds } };
+      const catalog = new Map(kinds.map((kind) => [kind.id, kind]));
+      const rows = s.rowsByCid[cid];
+      if (rows) {
+        const nextRows = { ...rows };
+        for (const id of Object.keys(nextRows)) {
+          if (isCustomKind(id) && !catalog.has(id)) delete nextRows[id];
+        }
+        patch.rowsByCid = { ...s.rowsByCid, [cid]: nextRows };
+        if (cid === s.activeCid) patch.rows = { ...nextRows, problems: deriveProblemsMemo(nextRows) };
+      }
+      const nav = cid === s.activeCid ? s.nav : s.navByCid[cid];
+      if (nav && isCustomKind(nav) && !catalog.has(nav)) {
+        patch.navByCid = { ...s.navByCid, [cid]: "overview" };
+        patch.selectionByCid = { ...s.selectionByCid, [cid]: EMPTY_SELECTION };
+        patch.detailByCid = omit(s.detailByCid, cid);
+        if (cid === s.activeCid) {
+          patch.nav = "overview";
+          patch.selectedRow = null;
+          patch.selection = EMPTY_SELECTION;
+          patch.tableFilter = "";
+          patch.sortCol = null;
+          patch.sortDir = "asc";
+          patch.openMenu = null;
+        }
+      }
+      if (cid === s.activeCid) patch.customKinds = kinds;
+      return patch;
+    }),
 
   setPodMetrics: (cid, m) =>
     set((s) => ({
@@ -154,10 +180,11 @@ export const createDataSlice: StateCreator<
 
   seedNodeSamples: (cid, node, history) =>
     set((s) => {
-      if (history.length === 0) return {};
-      const live = (s.nodeSamplesByCid[cid] ?? {})[node] ?? [];
+      const current = (s.nodeSamplesByCid[cid] ?? {})[node] ?? [];
+      const live = current.filter((sample) => !sample.historical);
+      if (history.length === 0 && live.length === current.length) return {};
       const oldestLive = live.length ? live[0].ts : Infinity;
-      const merged = history.filter((h) => h.ts < oldestLive).concat(live);
+      const merged = [...history.filter((h) => h.ts < oldestLive).map((h) => ({ ...h, historical: true })), ...live];
       const capped = merged.length > NODE_SAMPLE_CAP ? merged.slice(-NODE_SAMPLE_CAP) : merged;
       const nextMap = {
         ...s.nodeSamplesByCid,

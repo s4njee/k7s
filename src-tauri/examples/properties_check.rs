@@ -10,8 +10,10 @@
 
 use k7s_lib::kube::properties::{self, Body, Properties};
 use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
-use k8s_openapi::api::core::v1::{Node, Pod, Service};
-use kube::api::{Api, ListParams};
+use k8s_openapi::api::coordination::v1::Lease;
+use k8s_openapi::api::core::v1::{Endpoints, Node, Pod, Service};
+use k8s_openapi::api::discovery::v1::EndpointSlice;
+use kube::api::{Api, DynamicObject, ListParams};
 use kube::{Client, ResourceExt};
 
 #[tokio::main]
@@ -23,6 +25,12 @@ async fn main() -> anyhow::Result<()> {
     let dep = first_named::<Deployment>(&client).await;
     let svc = first_named::<Service>(&client).await;
     let sts = first_named::<StatefulSet>(&client).await;
+    let lease = Api::<Lease>::namespaced(client.clone(), "kube-node-lease")
+        .list(&ListParams::default().limit(1))
+        .await?
+        .items
+        .first()
+        .map(|lease| ("kube-node-lease".into(), lease.name_any()));
     let node = Api::<Node>::all(client.clone())
         .list(&ListParams::default().limit(1))
         .await?
@@ -35,6 +43,7 @@ async fn main() -> anyhow::Result<()> {
         ("deployments", dep),
         ("services", svc),
         ("statefulsets", sts),
+        ("leases", lease),
         ("nodes", node),
     ] {
         let Some((ns, name)) = target else {
@@ -46,6 +55,9 @@ async fn main() -> anyhow::Result<()> {
             Ok(props) => {
                 print_props(&props);
                 check(kind, &props);
+                if kind == "services" {
+                    check_endpoint_links(&client, &ns, &name, &props).await?;
+                }
             }
             Err(e) => panic!("{kind} properties failed: {e}"),
         }
@@ -53,11 +65,91 @@ async fn main() -> anyhow::Result<()> {
 
     // A kind with no gatherer must error, so the tab is never offered for it.
     assert!(
-        properties::gather(client, "configmaps", "default", "x").await.is_err(),
+        properties::gather(client.clone(), "configmaps", "default", "x").await.is_err(),
         "kinds without a gatherer must error"
     );
 
+    check_vpa(&client).await?;
+    check_admission(&client).await?;
     println!("\nAll properties checks passed.");
+    Ok(())
+}
+
+async fn check_admission(client: &Client) -> anyhow::Result<()> {
+    use k7s_lib::kube::{discovery, ClientManager};
+    let resources = discovery::admission_resources(client).await?;
+    let cid = "properties-check".to_owned();
+    let manager = ClientManager::new(k7s_core::Events::noop());
+    manager.set_admission_resources(cid.clone(), resources.clone()).await;
+    for (kind, resource) in resources {
+        let api = Api::<DynamicObject>::all_with(client.clone(), &resource);
+        for object in api.list(&ListParams::default()).await? {
+            let name = object.name_any();
+            println!("\n=== {kind} ({}) / {name} ===", resource.api_version);
+            let props = properties::gather_admission(client.clone(), &kind, &name, &cid, &manager).await?;
+            print_props(&props);
+            if let Some(expressions) = props.sections.iter().find(|section| section.title == "CEL expressions") {
+                let Body::Table { rows, .. } = &expressions.body else {
+                    panic!("CEL expressions should render as a table");
+                };
+                assert!(rows.iter().all(|row| row[1].format == Some("cel")));
+            }
+            if name == "k7s-fixture-team-binding" {
+                let links = props.sections.iter().flat_map(|section| match &section.body {
+                    Body::Fields { fields } => fields.as_slice(),
+                    _ => &[],
+                }).filter_map(|field| field.nav.as_ref()).collect::<Vec<_>>();
+                assert!(links.iter().any(|nav| nav.kind == "mutatingadmissionpolicies" && nav.name == "k7s-fixture-team"));
+                assert!(links.iter().any(|nav| nav.kind == "configmaps" && nav.name == "mutation-params"));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn check_endpoint_links(client: &Client, namespace: &str, name: &str, props: &Properties) -> anyhow::Result<()> {
+    let legacy = Api::<Endpoints>::namespaced(client.clone(), namespace).get_opt(name).await?;
+    let slices = Api::<EndpointSlice>::namespaced(client.clone(), namespace)
+        .list(&ListParams::default().labels(&format!("kubernetes.io/service-name={name}")))
+        .await?;
+    let sources = props.sections.iter().find_map(|section| match &section.body {
+        Body::Table { rows, .. } if section.title == "Endpoint resources" => Some(rows.as_slice()),
+        _ => None,
+    }).unwrap_or_default();
+    assert_eq!(sources.len(), usize::from(legacy.is_some()) + slices.items.len());
+    let links = sources.iter().flatten().filter_map(|cell| cell.nav.as_ref()).collect::<Vec<_>>();
+    if legacy.is_some() {
+        assert!(links.iter().any(|link| link.kind == "endpoints" && link.name == name));
+    }
+    for slice in slices {
+        assert!(links.iter().any(|link| link.kind == "endpointslices" && link.name == slice.name_any()));
+    }
+    Ok(())
+}
+
+async fn check_vpa(client: &Client) -> anyhow::Result<()> {
+    let Some(kind) = k7s_lib::kube::discovery::discover(client).await.into_iter()
+        .find(|kind| kind.id == properties::VPA_KIND)
+    else {
+        println!("VPA CRD unavailable; skipping its properties check.");
+        return Ok(());
+    };
+    let api = Api::<DynamicObject>::all_with(client.clone(), &kind.api_resource());
+    let Some(vpa) = api.list(&ListParams::default().limit(1)).await?.items.into_iter().next() else {
+        println!("No VPA objects; skipping their properties check.");
+        return Ok(());
+    };
+    let namespace = vpa.namespace().unwrap_or_default();
+    let props = properties::gather_vpa(client.clone(), &namespace, &vpa).await;
+    print_props(&props);
+    let rendered = props.sections.iter().find_map(|section| match &section.body {
+        Body::Table { rows, .. } if section.title == "Container recommendations" => Some(rows),
+        _ => None,
+    }).expect("VPA properties include container recommendations");
+    let recommendation_count = vpa.data.pointer("/status/recommendation/containerRecommendations")
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len);
+    assert_eq!(rendered.len(), recommendation_count);
     Ok(())
 }
 
@@ -131,6 +223,13 @@ fn check(kind: &str, props: &Properties) {
         }
         "statefulsets" => assert!(has(props, "Volume claim templates") || has(props, "Conditions")),
         "pods" => assert!(has(props, "Containers")),
+        "leases" => {
+            let Body::Fields { fields } = &props.sections[0].body else {
+                panic!("lease overview should contain fields");
+            };
+            assert!(fields.iter().any(|field| field.label == "holder"
+                && field.nav.as_ref().is_some_and(|nav| nav.kind == "nodes")));
+        }
         _ => {}
     }
 }

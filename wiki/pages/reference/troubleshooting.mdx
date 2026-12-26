@@ -4,6 +4,8 @@ import { Callout } from 'nextra/components'
 
 Common troubleshooting steps, known gotchas, and frequently asked questions for k7s.
 
+See [Error codes and recovery](./error-codes) for the application's exact default messages and actions.
+
 ---
 
 ## Connection & Cluster Issues
@@ -37,4 +39,4 @@ Common troubleshooting steps, known gotchas, and frequently asked questions for 
 ### How do I share logs for a bug report safely?
 1. Press <kbd>⌘⇧E</kbd> (or choose **File → Export Diagnostics…**).
 2. Save the `.zip` archive.
-3. Attach the generated `.zip` to your GitHub issue. All tokens, private certificates, server URLs, and home directory paths are automatically scrubbed by k7s's redaction engine.
+3. Review the generated `.zip` before sharing it with your GitHub issue. The export scrubs common credential and path formats and excludes kubeconfig files.

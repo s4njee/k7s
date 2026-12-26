@@ -19,6 +19,7 @@ import {
   customColumnId,
   moveColumnPrefs,
   moveCustomColumnPrefs,
+  orderedBaseColumns,
   removeCustomColumnPrefs,
   toggleColumnPrefs,
   type ColumnPrefs,
@@ -69,7 +70,8 @@ export function TableToolbar({ filterRef, tableFilter, setTableFilter, rows, col
 
   // The base columns the config applies to (CLUSTER is pinned and not listed).
   const baseColumns = kindMeta(nav, customKinds)?.columns ?? [];
-  const views = [...BUILTIN_VIEWS, ...savedViews];
+  const orderedColumns = orderedBaseColumns(baseColumns, columnPrefs?.order);
+  const views = [...BUILTIN_VIEWS, ...savedViews.filter((view) => kindMeta(view.kind, customKinds))];
 
   /** Write a transformed column config back for this {cid, kind} (B87). */
   const write = (patch: (p: ColumnPrefs) => ColumnPrefs) => {
@@ -90,7 +92,7 @@ export function TableToolbar({ filterRef, tableFilter, setTableFilter, rows, col
       sortColName: sortCol != null ? (columns[sortCol] ?? null) : null,
       sortDir,
       ...(nav === "problems" ? { problemsScope } : {}),
-      columns: baseColumns,
+      columnPrefs: columnPrefs ?? EMPTY_COLUMN_PREFS,
     };
     addSavedView(activeCid, view);
     setSaving(false);
@@ -252,7 +254,7 @@ export function TableToolbar({ filterRef, tableFilter, setTableFilter, rows, col
               </div>
             ) : (
               <>
-                {baseColumns.map((col) => {
+                {orderedColumns.map((col, index) => {
                   const hidden = columnPrefs?.hidden.includes(col) ?? false;
                   return (
                     <div key={col} className={styles.colRow}>
@@ -261,8 +263,8 @@ export function TableToolbar({ filterRef, tableFilter, setTableFilter, rows, col
                         <span>{col}</span>
                       </label>
                       <span className={styles.colButtons}>
-                        <button type="button" className={styles.colMove} aria-label={`move ${col} up`} onClick={() => write((p) => moveColumnPrefs(p, col, -1))}>↑</button>
-                        <button type="button" className={styles.colMove} aria-label={`move ${col} down`} onClick={() => write((p) => moveColumnPrefs(p, col, 1))}>↓</button>
+                        <button type="button" className={styles.colMove} aria-label={`move ${col} up`} disabled={index === 0} onClick={() => write((p) => moveColumnPrefs(p, baseColumns, col, -1))}>↑</button>
+                        <button type="button" className={styles.colMove} aria-label={`move ${col} down`} disabled={index === orderedColumns.length - 1} onClick={() => write((p) => moveColumnPrefs(p, baseColumns, col, 1))}>↓</button>
                       </span>
                     </div>
                   );

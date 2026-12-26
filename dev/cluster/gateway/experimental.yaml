@@ -1,0 +1,27 @@
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TCPRoute
+metadata:
+  name: k7s-fixture-tcp
+  namespace: staging
+spec:
+  parentRefs:
+    - name: k7s-fixture
+      sectionName: raw
+  rules:
+    - backendRefs:
+        - name: k7s-gateway-local
+          port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: UDPRoute
+metadata:
+  name: k7s-fixture-udp
+  namespace: staging
+spec:
+  parentRefs:
+    - name: k7s-fixture
+      sectionName: datagram
+  rules:
+    - backendRefs:
+        - name: k7s-gateway-local
+          port: 9001

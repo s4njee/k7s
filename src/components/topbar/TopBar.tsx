@@ -4,11 +4,13 @@
  * from the Namespaces the backend is watching, plus the "all" option.
  */
 
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import styles from "./TopBar.module.css";
 import { useStore } from "../../store";
 import { useClickOutside } from "../../hooks/useClickOutside";
 import { kindMeta } from "../../lib/kinds";
+import { getProvider } from "../../providers";
+import { HelmWorkspace } from "../helm/HelmWorkspace";
 
 export function TopBar() {
   const nav = useStore((s) => s.nav);
@@ -21,6 +23,11 @@ export function TopBar() {
   const setNamespace = useStore((s) => s.setNamespace);
   const customKinds = useStore((s) => s.customKinds);
   const setCreateOpen = useStore((s) => s.setCreateOpen);
+  const activeCid = useStore((s) => s.activeCid);
+  const selectedRow = useStore((s) => s.selectedRow);
+  const [helmOpen, setHelmOpen] = useState(false);
+  const [helmExecutable, setHelmExecutable] = useState<string | null>(null);
+  const helm = getProvider().helm;
 
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, closeMenus, open);
@@ -44,6 +51,22 @@ export function TopBar() {
       </div>
 
       <div className={styles.spacer} />
+
+      {nav === "helm" && connection.phase === "connected" && helm && (
+        <button type="button" className={styles.nsButton} onClick={() => setHelmOpen(true)}>Manage charts</button>
+      )}
+      {helmOpen && helm && activeCid && (
+        <HelmWorkspace
+          key={activeCid}
+          workflow={helm}
+          cid={activeCid}
+          namespace={namespace}
+          release={nav === "helm" ? selectedRow : null}
+          executable={helmExecutable}
+          onExecutable={setHelmExecutable}
+          onClose={() => setHelmOpen(false)}
+        />
+      )}
 
       {/* B36: create an object from pasted YAML. Only while connected — a
           disconnected top bar has nothing to create against. */}

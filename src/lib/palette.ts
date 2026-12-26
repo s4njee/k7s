@@ -12,7 +12,7 @@
  */
 
 import { fuzzyMatch } from "./fuzzy";
-import { isCustomKind, KIND_META, KIND_ORDER, type KindId } from "./kinds";
+import { isCustomKind, kindMeta, KIND_META, KIND_ORDER, type KindId } from "./kinds";
 import { bookmarkKey } from "./bookmarks";
 import type { SavedView } from "./views";
 import type { CustomKind, Row } from "../providers/types";
@@ -286,6 +286,7 @@ function actionCandidates(ctx: PaletteContext) {
 function viewCandidates(ctx: PaletteContext) {
   const items: { item: Omit<ViewItem, "score" | "indices">; targets: string[] }[] = [];
   for (const v of ctx.savedViews ?? []) {
+    if (!kindMeta(v.kind, ctx.customKinds)) continue;
     const label = `view: ${v.name}`;
     items.push({
       item: { type: "view", view: v, label, hint: `view · ${v.kind}` },

@@ -1,19 +1,79 @@
-//! Diagnostics bundle (B73): the "Export diagnostics…" zip. Everything in it is
-//! shareable — the log tail, versions, settings and boundary trace are scrubbed
-//! of server URLs, bearer tokens, base64 blobs and the user's home path before
-//! they're written, so a bug report can't leak the cluster's identity. The same
-//! [`redact`] pass guards the opt-in crash-report body (crash_reporting.rs).
+//! Diagnostics bundle (B73): bounded logs, configuration, and watcher health.
+//! Raw Kubernetes errors and arbitrary preferences are excluded from the
+//! structured entries. Free-form log and trace text is scrubbed before export.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::error::AppError;
+use k7s_core::prefs::Prefs;
+use crate::error::{AppError, ErrorCode};
+use crate::kube::manager::WatcherState;
+use crate::kube::{Cid, ClientManager};
 use crate::AppResult;
+use serde::Serialize;
 
 /// Bytes of the newest log file to include. At debug level the file gets large;
 /// the part that explains a crash is always the tail.
 const LOG_TAIL_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Health {
+    cluster: Option<ClusterHealth>,
+    watchers: BTreeMap<String, WatchHealth>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClusterHealth {
+    connected: bool,
+    stale: bool,
+    version: Option<String>,
+    api_latency_ms: u64,
+    last_seen_ms: u64,
+    error_code: Option<ErrorCode>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchHealth {
+    state: WatcherState,
+    retries: u32,
+    last_success_ms: Option<u64>,
+    error_code: Option<ErrorCode>,
+}
+
+impl Health {
+    pub async fn capture(manager: &ClientManager, cid: &Cid) -> Self {
+        let cluster = manager.last_status(cid).await.map(|status| ClusterHealth {
+            connected: status.connected,
+            stale: status.stale,
+            version: (!status.version.is_empty()).then(|| redact(&status.version)),
+            api_latency_ms: status.api_latency_ms,
+            last_seen_ms: status.last_seen_ms,
+            error_code: status.error.map(|error| error.code),
+        });
+        let watchers = manager
+            .watcher_health(cid)
+            .await
+            .into_iter()
+            .map(|(kind, health)| {
+                (
+                    kind,
+                    WatchHealth {
+                        state: health.state,
+                        retries: health.retries,
+                        last_success_ms: health.last_success_ms,
+                        error_code: health.error.map(|error| error.code),
+                    },
+                )
+            })
+            .collect();
+        Self { cluster, watchers }
+    }
+}
 
 fn url_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
@@ -24,7 +84,30 @@ fn url_re() -> &'static regex::Regex {
 
 fn auth_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"(?i)authorization:\s*bearer\s+\S+").unwrap())
+    RE.get_or_init(|| regex::Regex::new(r"(?i)\bbearer[ \t]+[a-z0-9._~+/=-]+").unwrap())
+}
+
+fn credentials_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?i)(\b(?:token|password|client-key-data|client-certificate-data|certificate-authority-data)["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^,\s}\]]+)"#,
+        )
+        .unwrap()
+    })
+}
+
+fn sensitive_manifest_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)\bkind["']?[ \t]*:[ \t]*["']?(?:secret|config)\b"#)
+            .unwrap()
+    })
+}
+
+fn kubeconfig_path_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r#"(?i)[^\s"']*[\\/]\.kube[\\/][^\s"']+"#).unwrap())
 }
 
 fn base64_re() -> &'static regex::Regex {
@@ -36,7 +119,10 @@ fn base64_re() -> &'static regex::Regex {
 /// reports: URLs (a kubeconfig server, kube error strings), bearer tokens, long
 /// base64 blobs (cert data, tokens), and the user's home path.
 pub fn redact(text: &str) -> String {
-    let mut out = text.to_string();
+    if sensitive_manifest_re().is_match(text) {
+        return "<kubernetes configuration omitted>".into();
+    }
+    let mut out = kubeconfig_path_re().replace_all(text, "<path>").into_owned();
     if let Some(home) = home_dir() {
         let home = home.to_string_lossy();
         if !home.is_empty() {
@@ -45,8 +131,9 @@ pub fn redact(text: &str) -> String {
     }
     out = url_re().replace_all(&out, "<url>").into_owned();
     out = auth_re()
-        .replace_all(&out, "authorization: Bearer <redacted>")
+        .replace_all(&out, "<credential>")
         .into_owned();
+    out = credentials_re().replace_all(&out, "${1}<redacted>").into_owned();
     out = base64_re().replace_all(&out, "<base64>").into_owned();
     out
 }
@@ -59,23 +146,40 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Write the diagnostics zip to `dest`. `context`/`cluster` come from the
-/// frontend's connection state (the manager doesn't retain them) and are
-/// redacted here in case a compromised webview tries to smuggle a URL in.
+/// Write the diagnostics zip to the selected path.
 pub fn export(
     app: &tauri::AppHandle,
     dest: &Path,
-    context: Option<&str>,
-    cluster: Option<&str>,
+    health: &Health,
     boundary_trace: Option<&str>,
 ) -> AppResult<()> {
+    use tauri::Manager;
+
+    let log = match app.path().app_log_dir() {
+        Ok(dir) => log_tail(&dir)?,
+        Err(_) => None,
+    };
+    let prefs = crate::commands::read_prefs(app);
+    let extensions = app.state::<crate::extensions::Extensions>().inventory();
     let file = std::fs::File::create(dest)
         .map_err(|e| AppError::Other(format!("cannot create {dest:?}: {e}")))?;
-    let mut zip = zip::ZipWriter::new(file);
+    write_bundle(file, &prefs, health, &extensions, log.as_deref(), boundary_trace)?;
+    Ok(())
+}
+
+fn write_bundle<W: Write + Seek>(
+    writer: W,
+    prefs: &Prefs,
+    health: &Health,
+    extensions: &serde_json::Value,
+    log: Option<&str>,
+    boundary_trace: Option<&str>,
+) -> AppResult<W> {
+    let mut zip = zip::ZipWriter::new(writer);
     let opts = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
 
-    let add = |zip: &mut zip::ZipWriter<std::fs::File>, name: &str, bytes: &[u8]| -> AppResult<()> {
+    let add = |zip: &mut zip::ZipWriter<W>, name: &str, bytes: &[u8]| -> AppResult<()> {
         zip.start_file(name, opts)
             .map_err(|e| AppError::Other(format!("zip: {e}")))?;
         zip.write_all(bytes)
@@ -83,70 +187,51 @@ pub fn export(
         Ok(())
     };
 
-    if let Some(tail) = log_tail(app)? {
-        add(&mut zip, "k7s.log", redact(&tail).as_bytes())?;
+    if let Some(tail) = log {
+        add(&mut zip, "k7s.log", redact(tail).as_bytes())?;
     }
-    add(&mut zip, "versions.json", versions(context, cluster)?.as_bytes())?;
-    add(&mut zip, "settings.json", settings_json(app)?.as_bytes())?;
+    add(&mut zip, "versions.json", versions().to_string().as_bytes())?;
+    add(&mut zip, "settings.json", settings(prefs).to_string().as_bytes())?;
+    add(&mut zip, "extensions.json", extensions.to_string().as_bytes())?;
+    let health = serde_json::to_vec_pretty(health)
+        .map_err(|e| AppError::Other(format!("watcher health: {e}")))?;
+    add(&mut zip, "watcher-health.json", &health)?;
     if let Some(trace) = boundary_trace {
         add(&mut zip, "boundary.txt", redact(trace).as_bytes())?;
     }
 
-    zip.finish()
-        .map_err(|e| AppError::Other(format!("zip: {e}")))?;
-    Ok(())
+    zip.finish().map_err(|e| AppError::Other(format!("zip: {e}")))
 }
 
-/// versions.json: app/OS/arch and the connected cluster's *names* (never its
-/// server URL) plus the current log level — the B73 "app/OS/cluster" payload.
-fn versions(context: Option<&str>, cluster: Option<&str>) -> AppResult<String> {
-    let meta = serde_json::json!({
+fn versions() -> serde_json::Value {
+    serde_json::json!({
         "app": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "connected": context.is_some() || cluster.is_some(),
-        "context": context.map(redact),
-        "cluster": cluster.map(redact),
         "logLevel": crate::logging::current_level(),
-    });
-    serde_json::to_string_pretty(&meta)
-        .map_err(|e| AppError::Other(format!("versions: {e}")))
+    })
 }
 
-/// settings.json: the persisted prefs with paths and context names redacted —
-/// imported kubeconfig paths, the last context, bookmark keys. Whatever else
-/// remains (a shell command, a node-shell image) passes through [`redact`] too.
-fn settings_json(app: &tauri::AppHandle) -> AppResult<String> {
-    let mut prefs = prefs_json(app).unwrap_or(serde_json::Value::Null);
-    if let Some(files) = prefs.get_mut("importedFiles").and_then(|v| v.as_array_mut()) {
-        for f in files.iter_mut() {
-            *f = serde_json::Value::String("<redacted>".into());
-        }
-    }
-    if let Some(ctx) = prefs.get_mut("context") {
-        *ctx = serde_json::Value::String("<redacted>".into());
-    }
-    if prefs.get("bookmarks").is_some() {
-        prefs["bookmarks"] = serde_json::Value::String("<redacted>".into());
-    }
-    let text = serde_json::to_string_pretty(&prefs)
-        .map_err(|e| AppError::Other(format!("settings: {e}")))?;
-    Ok(redact(&text))
-}
-
-/// The persisted prefs as raw JSON, or Null when absent/unreadable.
-fn prefs_json(app: &tauri::AppHandle) -> Option<serde_json::Value> {
-    use tauri::Manager;
-    let dir = app.path().app_config_dir().ok()?;
-    let text = std::fs::read_to_string(dir.join("prefs.json")).ok()?;
-    serde_json::from_str(&text).ok()
+/// Export only settings with known, non-sensitive value types. Free-form
+/// values can hold a kubeconfig path or credential even in a filter or label.
+fn settings(prefs: &Prefs) -> serde_json::Value {
+    serde_json::json!({
+        "metricsIntervalSecs": prefs.metrics_interval_secs,
+        "statusIntervalSecs": prefs.status_interval_secs,
+        "logBufferCap": prefs.log_buffer_cap,
+        "showTimestamps": prefs.show_timestamps,
+        "reduceMotion": prefs.reduce_motion,
+        "notifications": prefs.notifications,
+        "crashReporting": prefs.crash_reporting.unwrap_or_default(),
+        "theme": prefs.theme.as_deref().filter(|value| matches!(*value, "dark" | "light" | "system")),
+        "uiFont": prefs.ui_font.as_deref().filter(|value| matches!(*value, "mono" | "sans")),
+        "accent": prefs.accent.as_deref().filter(|value| matches!(*value, "blue" | "green" | "purple" | "orange")),
+    })
 }
 
 /// The tail of the newest `k7s.YYYY-MM-DD.log` under the app log dir.
-fn log_tail(app: &tauri::AppHandle) -> AppResult<Option<String>> {
-    use tauri::Manager;
-    let Some(dir) = app.path().app_log_dir().ok() else { return Ok(None) };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(None) };
+fn log_tail(dir: &Path) -> AppResult<Option<String>> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(None) };
     let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
@@ -171,8 +256,13 @@ fn log_tail(app: &tauri::AppHandle) -> AppResult<Option<String>> {
     f.seek(SeekFrom::Start(skip))
         .map_err(|e| AppError::Other(format!("cannot read log: {e}")))?;
     let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes)
+    f.take(LOG_TAIL_BYTES).read_to_end(&mut bytes)
         .map_err(|e| AppError::Other(format!("cannot read log: {e}")))?;
+    if skip > 0 {
+        // A clipped line may have lost the prefix that identifies a credential.
+        let start = bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1);
+        return Ok(Some(String::from_utf8_lossy(&bytes[start..]).into_owned()));
+    }
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
@@ -206,5 +296,96 @@ mod tests {
         assert!(out.contains("pods"));
         assert!(out.contains("API server"));
         assert!(!out.contains("<url>"));
+    }
+
+    #[tokio::test]
+    async fn bundle_keeps_only_safe_watcher_and_settings_fields() {
+        use crate::kube::metrics::ClusterStatusPayload;
+        use std::io::Cursor;
+
+        let mgr = ClientManager::new(k7s_core::Events::noop());
+        let cid = "private-context".to_owned();
+        let other = "other-context".to_owned();
+        let server = "http://127.0.0.1:1";
+        let client = kube::Client::try_from(kube::Config::new(server.parse().unwrap())).unwrap();
+        mgr.set_connected(
+            cid.clone(),
+            client,
+            crate::kube::client::ClusterInfo {
+                context: cid.clone(),
+                cluster_name: cid.clone(),
+                server: server.into(),
+                version: "v1.35.0".into(),
+            },
+            1,
+        )
+        .await;
+        let error = AppError::envelope_for_code(
+            ErrorCode::Unreachable,
+            "raw error: probe-credential https://cluster.invalid",
+            None,
+        );
+        mgr.emit_status(
+            &cid,
+            ClusterStatusPayload {
+                stale: true,
+                version: "v1.35.0".into(),
+                error: Some(error.clone()),
+                ..Default::default()
+            },
+        )
+        .await;
+        mgr.report_watcher(&cid, "pods", WatcherState::Backoff, Some(error)).await;
+        mgr.report_watcher(&other, "nodes", WatcherState::Live, None).await;
+        let health = Health::capture(&mgr, &cid).await;
+        let prefs = Prefs {
+            shell_command: Some("value-from-shell".into()),
+            saved_views: Some(serde_json::json!({ "test": "value-from-saved-view" })),
+            crash_report_endpoint: Some("https://report.invalid".into()),
+            log_buffer_cap: Some(1024),
+            ..Default::default()
+        };
+        let log = r#"request to https://cluster.invalid failed with Bearer short.token
+loaded /tmp/test/.kube/config
+error returned "token": "abc token with spaces""#;
+        let archive = write_bundle(
+            Cursor::new(Vec::new()),
+            &prefs,
+            &health,
+            &serde_json::json!([{ "id": "route-summary", "version": "1.0.0", "apiVersion": 1, "enabled": true }]),
+            Some(log),
+            Some("password=trace-secret"),
+        )
+        .unwrap();
+        let mut archive = zip::ZipArchive::new(archive).unwrap();
+        let mut entries = BTreeMap::new();
+        for name in ["k7s.log", "settings.json", "versions.json", "watcher-health.json", "boundary.txt", "extensions.json"] {
+            let mut contents = String::new();
+            archive.by_name(name).unwrap().read_to_string(&mut contents).unwrap();
+            for value in [
+                "https://", "short.token", ".kube/config", "abc token with spaces",
+                "trace-secret", "value-from-shell", "value-from-saved-view",
+                "probe-credential", "private-context",
+            ] {
+                assert!(!contents.contains(value), "{name} leaked {value}");
+            }
+            entries.insert(name, contents);
+        }
+        let extensions: serde_json::Value = serde_json::from_str(&entries["extensions.json"]).unwrap();
+        assert_eq!(extensions[0]["version"], "1.0.0");
+        let health: serde_json::Value = serde_json::from_str(&entries["watcher-health.json"]).unwrap();
+        assert_eq!(health["cluster"]["errorCode"], "unreachable");
+        assert_eq!(health["cluster"]["version"], "v1.35.0");
+        assert_eq!(health["watchers"]["pods"]["state"], "backoff");
+        assert_eq!(health["watchers"]["pods"]["retries"], 1);
+        assert!(health["watchers"]["nodes"].is_null());
+        let settings: serde_json::Value = serde_json::from_str(&entries["settings.json"]).unwrap();
+        assert_eq!(settings["logBufferCap"], 1024);
+    }
+
+    #[test]
+    fn redact_omits_secret_and_kubeconfig_documents() {
+        assert!(!redact("apiVersion: v1\nkind: Secret\nstringData:\n  custom: short").contains("short"));
+        assert!(!redact(r#"{"kind":"Config","clusters":[{"name":"private"}]}"#).contains("private"));
     }
 }

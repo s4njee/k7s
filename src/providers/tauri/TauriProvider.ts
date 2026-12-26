@@ -23,6 +23,9 @@ import type {
   NodeStatsError,
   EventItem,
   ForwardInfo,
+  HelmWorkflow,
+  TemplateWorkflow,
+  MetricsWorkflow,
   ImportResult,
   LogHandle,
   LogLine,
@@ -78,6 +81,66 @@ function subscribe<T>(event: string, handler: (payload: T) => void): Unsub {
 }
 
 export class TauriProvider implements DataProvider {
+  readonly extensions: import("../../lib/extensions").ExtensionWorkflow = {
+    list: (reload) => this.invokeCmd("extensions_list", { reload }),
+    toggle: (id, enabled) => this.invokeCmd("extensions_toggle", { id, enabled }),
+    object: (cid, ref) => this.invokeCmd("extension_object", { ...ref, cid }),
+    topology: (cid, ref) => this.invokeCmd("get_topology", { ...ref, cid, namespace: ref.namespace ?? "" }),
+  };
+
+  readonly metrics: MetricsWorkflow = {
+    sources: (cid) => this.invokeCmd("prometheus_sources", { cid }),
+    probe: (cid, source) => this.invokeCmd("prometheus_probe", { cid, source }),
+    previewStack: (cid, namespace, scrapeSeconds, executable) =>
+      this.invokeCmd("metrics_stack_preview", { cid, namespace, scrapeSeconds, executable }),
+    installedStack: (cid, namespace) => this.invokeCmd("metrics_stack_installed", { cid, namespace }),
+    removeStack: (cid, namespace, executable) => this.invokeCmd("metrics_stack_remove", { cid, namespace, executable }),
+  };
+
+  readonly helm: HelmWorkflow = {
+    pickExecutable: async () => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({ title: "Choose Helm executable", multiple: false });
+      return typeof path === "string" ? path : null;
+    },
+    repositories: (executable) => this.invokeCmd("helm_repositories", { executable }),
+    editRepository: (executable, edit) => this.invokeCmd("helm_repository_edit", { executable, edit }),
+    search: (executable, query) => this.invokeCmd("helm_chart_search", { executable, query }),
+    chart: (executable, chart, version) => this.invokeCmd("helm_chart_show", { executable, chart, version }),
+    preview: (executable, cid, namespace, request) =>
+      this.invokeCmd("helm_release_preview", { executable, cid, namespace, request }),
+    apply: (cid, id) => this.invokeCmd("helm_release_apply", { cid, id }),
+    discard: (id) => this.invokeCmd("helm_release_discard", { id }),
+  };
+
+  readonly templates: TemplateWorkflow = {
+    library: (cid) => this.invokeCmd("template_library", { cid }),
+    save: (name, yaml, replace) => this.invokeCmd("template_save", { name, yaml, replace }),
+    import: async () => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({
+        title: "Import YAML template", multiple: false,
+        filters: [{ name: "YAML", extensions: ["yaml", "yml"] }],
+      });
+      return typeof path === "string" ? this.invokeCmd("template_import", { path }) : null;
+    },
+    export: async (name, yaml) => {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({
+        title: "Export YAML template", defaultPath: `${name.replace(/[^a-zA-Z0-9_-]/g, "-")}.yaml`,
+        filters: [{ name: "YAML", extensions: ["yaml", "yml"] }],
+      });
+      if (!path) return false;
+      await this.invokeCmd("template_export", { path, yaml });
+      return true;
+    },
+    parameters: (yaml) => this.invokeCmd("template_parameters", { yaml }),
+    render: (yaml, parameters) => this.invokeCmd("template_render", { yaml, parameters }),
+    draft: (cid, yaml) => this.invokeCmd("template_save_draft", { cid, yaml }),
+    create: (cid, namespace, yaml, dryRun, completed) =>
+      this.invokeCmd("template_create_batch", { cid, namespace, yaml, dryRun, completed }),
+  };
+
   // ---- pod-stats fanout (see watchPodStats / onPodStats) ----
   //
   // A pod's Metrics tab is fed by filtering the cluster-wide `pod-metrics` event
@@ -235,6 +298,7 @@ export class TauriProvider implements DataProvider {
 
   getEvents(ref: ResourceRef): Promise<EventItem[]> {
     return this.invokeCmd<EventItem[]>("get_events", {
+      kind: ref.kind,
       namespace: ref.namespace ?? "",
       name: ref.name,
     });
@@ -367,8 +431,9 @@ export class TauriProvider implements DataProvider {
     });
   }
 
-  notifyProblem(_cid: string, ref: ResourceRef, reason: string): Promise<void> {
+  notifyProblem(cid: string, ref: ResourceRef, reason: string): Promise<void> {
     return this.invokeCmd<void>("notify_problem", {
+      cid,
       kind: ref.kind,
       namespace: ref.namespace ?? "",
       name: ref.name,
@@ -422,20 +487,20 @@ export class TauriProvider implements DataProvider {
 
   // ---- node-exporter statistics (B27) ----
 
-  nodeHistory(node: string): Promise<NodeSample[]> {
-    return this.invokeCmd<NodeSample[]>("node_history", { node });
+  nodeHistory(node: string, source?: string | null, cid = this.cid): Promise<NodeSample[]> {
+    return this.invokeCmd<NodeSample[]>("node_history", { node, source: source ?? null, cid });
   }
 
-  podHistory(namespace: string, name: string): Promise<PodPoint[]> {
-    return this.invokeCmd<PodPoint[]>("pod_history", { namespace, name });
+  podHistory(namespace: string, name: string, source?: string | null, cid = this.cid): Promise<PodPoint[]> {
+    return this.invokeCmd<PodPoint[]>("pod_history", { namespace, pod: name, source: source ?? null, cid });
   }
 
-  watchNodeStats(node: string): Promise<void> {
-    return this.invokeCmd<void>("watch_node_stats", { node });
+  watchNodeStats(node: string, cid = this.cid): Promise<void> {
+    return this.invokeCmd<void>("watch_node_stats", { node, cid });
   }
 
-  unwatchNodeStats(node: string): Promise<void> {
-    return this.invokeCmd<void>("unwatch_node_stats", { node });
+  unwatchNodeStats(node: string, cid = this.cid): Promise<void> {
+    return this.invokeCmd<void>("unwatch_node_stats", { node, cid });
   }
 
   // ---- per-pod statistics ----
@@ -462,17 +527,21 @@ export class TauriProvider implements DataProvider {
 
   // ---- custom (CRD-backed) kinds (B15) ----
 
-  watchCustomKind(id: string): Promise<void> {
-    return this.invokeCmd("watch_custom_kind", { kind: id });
+  watchCustomKind(id: string, cid: string): Promise<void> {
+    return this.invokeCmd("watch_custom_kind", { kind: id, cid });
   }
 
-  unwatchCustomKind(id: string): Promise<void> {
-    return this.invokeCmd("unwatch_custom_kind", { kind: id });
+  unwatchCustomKind(id: string, cid: string): Promise<void> {
+    return this.invokeCmd("unwatch_custom_kind", { kind: id, cid });
   }
 
   onOpenSettings(cb: () => void): Unsub {
     // Emitted by the native File > Settings… menu item (see src-tauri setup_menu).
     return subscribe<unknown>("settings-open", () => cb());
+  }
+
+  onProblemNotificationOpen(cb: (cid: string, ref: ResourceRef) => void): Unsub {
+    return subscribe<ResourceRef & { cid: string }>("problem-notification-open", ({ cid, ...ref }) => cb(cid, ref));
   }
 
   onCustomKinds(cb: (cid: string, kinds: CustomKind[]) => void): Unsub {
@@ -572,10 +641,7 @@ export class TauriProvider implements DataProvider {
     onLines: (lines: LogLine[]) => void,
     onClosed: (reason: string) => void,
   ): Promise<LogHandle> {
-    // Start the backend stream first so we know its id, then attach listeners to
-    // the id-scoped events.
-    const cid = this.cid;
-    const streamId = await this.invokeCmd<string>("start_log_stream", {
+    return this.openLogStream("start_log_stream", {
       namespace: ref.namespace ?? "",
       pod: ref.name,
       container,
@@ -583,22 +649,7 @@ export class TauriProvider implements DataProvider {
       sinceTime: opts.sinceTime ?? null,
       sinceSeconds: opts.sinceSeconds ?? null,
       previous: opts.previous ?? false,
-    });
-
-    const offLine = subscribe<{ lines: LogLine[] }>(`log-line:${cid}:${streamId}`, (p) => onLines(p.lines));
-    const offClosed = subscribe<string>(`log-closed:${cid}:${streamId}`, onClosed);
-
-    let stopped = false;
-    return {
-      stop: () => {
-        if (stopped) return;
-        stopped = true;
-        offLine();
-        offClosed();
-        // Fire-and-forget: cancel the backend task.
-        void this.invokeCmd("stop_log_stream", { cid, streamId });
-      },
-    };
+    }, onLines, onClosed);
   }
 
   async saveLogs(
@@ -637,18 +688,42 @@ export class TauriProvider implements DataProvider {
     onLines: (lines: LogLine[]) => void,
     onClosed: (reason: string) => void,
   ): Promise<LogHandle> {
-    const cid = this.cid;
-    const streamId = await this.invokeCmd<string>("start_workload_logs", {
+    return this.openLogStream("start_workload_logs", {
       kind: ref.kind,
       namespace: ref.namespace ?? "",
       name: ref.name,
       tail: opts.tail ?? null,
       sinceTime: opts.sinceTime ?? null,
       sinceSeconds: opts.sinceSeconds ?? null,
-    });
+    }, onLines, onClosed);
+  }
 
-    const offLine = subscribe<{ lines: LogLine[] }>(`log-line:${cid}:${streamId}`, (p) => onLines(p.lines));
-    const offClosed = subscribe<string>(`log-closed:${cid}:${streamId}`, onClosed);
+  private async openLogStream(
+    command: "start_log_stream" | "start_workload_logs",
+    args: Record<string, unknown>,
+    onLines: (lines: LogLine[]) => void,
+    onClosed: (reason: string) => void,
+  ): Promise<LogHandle> {
+    const cid = this.cid;
+    if (cid === null) throw new Error("Connect to a cluster before opening logs.");
+    const streamId = crypto.randomUUID();
+    // A fast historical or previous-container read can finish before invoke
+    // resolves. Attach both listeners while the stream ID is still unused.
+    const offLine = await listen<{ lines: LogLine[] }>(`log-line:${cid}:${streamId}`, ({ payload }) => onLines(payload.lines));
+    let offClosed: UnlistenFn;
+    try {
+      offClosed = await listen<string>(`log-closed:${cid}:${streamId}`, ({ payload }) => onClosed(payload));
+    } catch (error) {
+      offLine();
+      throw error;
+    }
+    try {
+      await this.invokeCmd(command, { ...args, cid, streamId });
+    } catch (error) {
+      offLine();
+      offClosed();
+      throw error;
+    }
 
     let stopped = false;
     return {
@@ -794,12 +869,13 @@ export class TauriProvider implements DataProvider {
 
   // ---- port-forwarding ----
 
-  startPortForward(ref: ResourceRef, remotePort: number, localPort?: number): Promise<ForwardInfo> {
+  startPortForward(ref: ResourceRef, remotePort: number, localPort?: number, cid = this.cid): Promise<ForwardInfo> {
     // Services need a backing pod resolved first, so they take a different
     // command; `remotePort` is the service port there, not the pod's (B16).
     // `localPort` pins the local port (B89); None lets the OS pick one.
     if (ref.kind === "services") {
       return this.invokeCmd<ForwardInfo>("start_service_port_forward", {
+        cid,
         namespace: ref.namespace ?? "",
         service: ref.name,
         remotePort,
@@ -807,6 +883,7 @@ export class TauriProvider implements DataProvider {
       });
     }
     return this.invokeCmd<ForwardInfo>("start_port_forward", {
+      cid,
       namespace: ref.namespace ?? "",
       pod: ref.name,
       remotePort,
@@ -822,7 +899,7 @@ export class TauriProvider implements DataProvider {
     return this.invokeCmd<void>("stop_port_forward", { id });
   }
 
-  listPortForwards(): Promise<ForwardInfo[]> {
-    return this.invokeCmd<ForwardInfo[]>("list_port_forwards");
+  listPortForwards(cid = this.cid): Promise<ForwardInfo[]> {
+    return this.invokeCmd<ForwardInfo[]>("list_port_forwards", { cid });
   }
 }

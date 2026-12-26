@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
 #
-# dev/bump.sh — set the version in the three files that carry it and stamp the
+# dev/bump.sh — set the application version and stamp the
 # changelog, so a release is: bump → commit → tag → push (B69).
 #
 #   dev/bump.sh 0.6.0
 #
 # What it does:
-#   1. refuses a non-X.Y.Z argument, and refuses to run while the tree's three
-#      version files already disagree — compounding a drift is how drift wins
-#   2. sets package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json
-#      to the new version
+#   1. checks the release version and consistency of the current tree
+#   2. updates both front ends and the shared core to the new version
 #   3. stamps CHANGELOG.md: the [Unreleased] block becomes a dated
 #      `## [X.Y.Z] - YYYY-MM-DD` section, and a fresh [Unreleased] header is
 #      left on top for the next cycle.
 #
 # Versioning policy (from CHANGELOG.md): 0.x minor per release-map row, 0.x.y
 # patch for fixes. After running this, review the diff, commit, `git tag
-# v<version>`, and push — CI then refuses a tag whose three versions disagree.
+# v<version>`, and push. CI checks that versions agree with the tag.
 #
 # Re-running for a version that is already in the changelog is a no-op on the
 # section (never a duplicate) but still ensures the files are set, so the
@@ -39,25 +37,26 @@ new="$1"
 
 today=$(date +%F)
 
-# ---- set the version in the three files --------------------------------------
-
 # JSON: "version": "X.Y.Z" (package.json, tauri.conf.json). The Cargo.toml
 # version is anchored at the start of the line, so dependency `version` keys are
 # never touched.
 sed -i.bak -E \
   -e "s/(\"version\"[[:space:]]*:[[:space:]]*\")[^\"]+(\")/\1$new\2/" \
   package.json src-tauri/tauri.conf.json
+cargo_manifests=(src-tauri/Cargo.toml crates/k7s-core/Cargo.toml crates/k7s-gpui/Cargo.toml)
 sed -i.bak -E \
   -e "s/^(version[[:space:]]*=[[:space:]]*\")[^\"]+(\")/\1$new\2/" \
-  src-tauri/Cargo.toml
-rm -f package.json.bak src-tauri/tauri.conf.json.bak src-tauri/Cargo.toml.bak
+  "${cargo_manifests[@]}"
+rm -f package.json.bak src-tauri/tauri.conf.json.bak "${cargo_manifests[@]/%/.bak}"
 
 # Cargo.lock carries the root package's version too; a full offline resolve
 # rewrites that entry so the committed tree has no stale lock. Skipped cleanly
 # when cargo is absent or the index isn't cached — the next `cargo build` syncs
 # it anyway, and CI's `cargo test`/`clippy` never run with `--locked`.
 if command -v cargo >/dev/null 2>&1; then
-  (cd src-tauri && cargo metadata --offline >/dev/null 2>&1) || true
+  for manifest in "${cargo_manifests[@]}"; do
+    (cd "$(dirname "$manifest")" && cargo metadata --offline >/dev/null 2>&1) || true
+  done
 fi
 
 # ---- stamp the changelog ------------------------------------------------------

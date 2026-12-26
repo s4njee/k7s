@@ -12,8 +12,10 @@
 
 import { useEffect } from "react";
 import { useStore } from "../store";
+import keymap from "../lib/keymap.json";
 import { isTypingTarget } from "../lib/dom";
-import { tabsFor } from "../lib/kinds";
+import { detailTabs } from "../lib/extensions";
+import { DEFAULT_METRICS_PREFERENCES, showKindMetrics } from "../lib/settings";
 
 export function useGlobalKeys(): void {
   useEffect(() => {
@@ -22,7 +24,7 @@ export function useGlobalKeys(): void {
       const typing = isTypingTarget(document.activeElement);
 
       // ⌘K is the near-universal binding for this; ⌃K covers non-Mac habits.
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && keymap.palette.keys.includes(e.key.toLowerCase())) {
         e.preventDefault();
         s.setPaletteOpen(!s.paletteOpen);
         return;
@@ -31,7 +33,7 @@ export function useGlobalKeys(): void {
       // ⌘T opens a kubectl terminal for the viewed cluster (B82). Safe while
       // typing, like ⌘K: the modifier is unambiguous. The store no-ops when no
       // cluster is connected.
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "t") {
+      if ((e.metaKey || e.ctrlKey) && keymap.terminal.keys.includes(e.key.toLowerCase())) {
         e.preventDefault();
         s.openTerminal(s.activeCid ?? "");
         return;
@@ -41,7 +43,7 @@ export function useGlobalKeys(): void {
       // meta modifier is unambiguous, and digits alone are a legal filter char.
       if (e.metaKey || e.ctrlKey) {
         const n = Number(e.key);
-        if (n >= 1 && n <= 9) {
+        if (n >= keymap.cluster.range[0] && n <= keymap.cluster.range[1]) {
           const cids = Object.keys(s.connections);
           const target = cids[n - 1];
           if (target && target !== s.activeCid) {
@@ -53,13 +55,13 @@ export function useGlobalKeys(): void {
       }
 
       // k9s muscle memory. Only outside a text field — it's a legal character.
-      if (e.key === ":" && !typing && !s.paletteOpen) {
+      if (keymap.commandMode.keys.includes(e.key) && !typing && !s.paletteOpen) {
         e.preventDefault();
         s.setPaletteOpen(true);
         return;
       }
 
-      if (e.key === "Escape") {
+      if (keymap.dismiss.keys.includes(e.key)) {
         // The palette handles its own Escape (and stops it here), so that closing
         // it doesn't also clear the filter underneath. This is the fallback for
         // when focus has escaped the input.
@@ -75,14 +77,15 @@ export function useGlobalKeys(): void {
         return;
       }
 
-      if ((e.key === "[" || e.key === "]") && s.selectedRow && !typing) {
+      if ((keymap.previousTab.keys.includes(e.key) || keymap.nextTab.keys.includes(e.key)) && s.selectedRow && !typing) {
         // Cycle the tabs this kind actually has. The list is shared with the tab
         // strip (lib/kinds.ts) — when it was duplicated here, it drifted, and
         // cycling landed on tabs that no longer existed.
-        const tabs = tabsFor(s.nav, !!s.selectedRow.pod);
+        const metrics = s.metricsPreferencesByCid[s.activeCid ?? ""] ?? DEFAULT_METRICS_PREFERENCES;
+        const tabs = detailTabs(s.extensions, s.nav, !!s.selectedRow.pod, showKindMetrics(s.nav, metrics)).map((tab) => tab.id);
         if (tabs.length === 0) return;
         const i = Math.max(0, tabs.indexOf(s.activeTab));
-        const next = e.key === "]" ? (i + 1) % tabs.length : (i - 1 + tabs.length) % tabs.length;
+        const next = keymap.nextTab.keys.includes(e.key) ? (i + 1) % tabs.length : (i - 1 + tabs.length) % tabs.length;
         s.setActiveTab(tabs[next]);
       }
     }

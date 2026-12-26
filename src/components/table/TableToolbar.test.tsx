@@ -6,7 +6,7 @@
 
 import { createRef } from "react";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TableToolbar } from "./TableToolbar";
 import { useStore } from "../../store";
@@ -37,16 +37,26 @@ const renderToolbar = (filter = "") =>
   );
 
 describe("TableToolbar saved views (B60)", () => {
-  it("saving captures nav, namespace, filter, and sort", async () => {
+  it("saving and reopening restores nav, namespace, filter, columns, and sort", async () => {
     await connectAll(["freya"]);
     const store = useStore.getState();
     store.setNav("pods");
     store.setNamespace("prod");
     store.setTableFilter("status=CrashLoopBackOff");
-    store.toggleSort(3); // RESTARTS column
+    const columnPrefs = { order: ["RESTARTS", "NAME"], hidden: ["CPU"], widths: { NAME: 30 }, custom: [] };
+    store.setColumnPrefs("freya", "pods", columnPrefs);
+    store.toggleSort(0);
 
     const user = userEvent.setup();
-    renderToolbar("status=CrashLoopBackOff");
+    render(
+      <TableToolbar
+        filterRef={filterRef}
+        tableFilter="status=CrashLoopBackOff"
+        setTableFilter={() => {}}
+        rows={[]}
+        columns={["RESTARTS", "NAME", "NAMESPACE", "READY", "MEM", "AGE", "STATUS"]}
+      />,
+    );
 
     await user.click(screen.getByRole("button", { name: /views/ }));
     await user.click(screen.getByText("Save current view…"));
@@ -62,6 +72,22 @@ describe("TableToolbar saved views (B60)", () => {
       filter: "status=CrashLoopBackOff",
       sortColName: "RESTARTS",
       sortDir: "asc",
+      columnPrefs,
+    });
+
+    act(() => {
+      store.resetColumnPrefs("freya", "pods");
+      store.setNav("deployments");
+      store.applyView(saved[0]);
+    });
+    const after = useStore.getState();
+    expect(after).toMatchObject({
+      nav: "pods",
+      namespace: "prod",
+      tableFilter: "status=CrashLoopBackOff",
+      sortCol: 0,
+      sortDir: "asc",
+      columnPrefsByCid: { freya: { pods: columnPrefs } },
     });
   });
 

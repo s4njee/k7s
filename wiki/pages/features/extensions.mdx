@@ -1,0 +1,9 @@
+# Write a k7s extension
+
+Open **Settings → Extensions** to find the app's extension directory. Give each package its own directory with one `manifest.json` or `manifest.yaml`. Use the [k7s-extension-api types](https://github.com/s4njee/k7s/tree/main/packages/k7s-extension-api) and set `apiVersion: 1`.
+
+The [Gateway and Argo catalog example](https://github.com/s4njee/k7s/tree/main/examples/extensions/gateway-catalog) adds a column, changes sidebar placement, and adds a linked Properties field. JSONPath columns use the same row fields as regular custom columns. Properties use the selected object's JSON and can link to another resource.
+
+The [Backend Summary example](https://github.com/s4njee/k7s/tree/main/examples/extensions/route-summary) registers a read-only JavaScript tab. Its script runs in a worker inside a sandboxed iframe. The versioned API supplies the redacted selection and direct topology neighbors in the same namespace, filtered by the manifest's `readKinds`.
+
+Reload extensions after adding, editing or removing a directory. Settings shows each extension's version, API level, enabled state and manifest errors. Exported diagnostics include the extension ids, versions and enabled states.

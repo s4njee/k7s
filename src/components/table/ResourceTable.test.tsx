@@ -6,7 +6,7 @@
  */
 
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ResourceTable } from "./ResourceTable";
 import { useStore } from "../../store";
@@ -64,5 +64,20 @@ describe("ResourceTable filter/sort (B83)", () => {
     render(<ResourceTable />);
     await user.type(screen.getByPlaceholderText("filter…"), "no-such-pod-xyz");
     expect(screen.getByText("no resources match filter")).toBeInTheDocument();
+  });
+
+  it("moves a column by dragging its grip onto another header cell", () => {
+    render(<ResourceTable />);
+
+    const source = screen.getByRole("button", { name: "NAME" }).closest("th")!;
+    const target = screen.getByRole("button", { name: "NAMESPACE" }).closest("th")!;
+    const grip = within(source).getByTitle("drag to reorder");
+    fireEvent.dragStart(grip, { dataTransfer: { setData() {} } });
+    fireEvent.drop(target);
+    fireEvent.dragEnd(grip);
+
+    expect(screen.getAllByRole("columnheader")[0]).toHaveTextContent("NAMESPACE");
+    expect(useStore.getState().columnPrefsByCid.freya.pods.order?.slice(0, 2))
+      .toEqual(["NAMESPACE", "NAME"]);
   });
 });

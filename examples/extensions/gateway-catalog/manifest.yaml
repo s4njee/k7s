@@ -1,0 +1,39 @@
+apiVersion: 1
+id: gateway-catalog
+name: Gateway and Argo Catalog
+version: 1.0.0
+kinds:
+  - kind: gateway.networking.k8s.io/httproutes
+    navigation:
+      group: Routing
+      order: 10
+      icon: ⇥
+    columns:
+      - id: team
+        type: jsonpath
+        name: TEAM
+        path: .labels.team
+    properties:
+      - title: Routing references
+        fields:
+          - label: First backend
+            path: .spec.rules[0].backendRefs[0].name
+            ref:
+              kind: services
+              namePath: .spec.rules[0].backendRefs[0].name
+              namespacePath: .spec.rules[0].backendRefs[0].namespace
+  - kind: argoproj.io/applications
+    navigation:
+      group: GitOps
+      order: 10
+      icon: ↻
+    columns:
+      - id: managed-by
+        type: label
+        name: TEAM
+        key: team
+    properties:
+      - title: GitOps destination
+        fields:
+          - label: Destination namespace
+            path: .spec.destination.namespace

@@ -7,12 +7,17 @@
 pub mod commands;
 mod crash_reporting;
 mod diagnostics;
-mod error;
+mod extensions;
 pub mod harness;
+mod helm_commands;
 mod logging;
-// Public so the live verification harnesses in examples/ can exercise the real
-// mappers rather than a copy of them; nothing outside this crate consumes it.
-pub mod kube;
+mod metrics_commands;
+mod notifications;
+mod template_commands;
+// The backend lives in crates/k7s-core. Re-exported under its old paths so
+// `crate::kube` / `crate::error` here, and `k7s_lib::kube` in the live
+// verification harnesses in examples/, keep working.
+pub use k7s_core::{error, kube};
 
 pub use error::{AppError, AppResult, ErrorCode, ErrorEnvelope};
 
@@ -35,6 +40,15 @@ const SETTINGS_OPEN_EVENT: &str = "settings-open";
 /// Tauri event emitted when File > Export Diagnostics… is chosen; the frontend
 /// runs the export (B73).
 const EXPORT_DIAGNOSTICS_EVENT: &str = "export-diagnostics";
+
+/// The backend's event sink for this front end: every event goes straight to the
+/// webview, under the same name and with the same JSON payload as before the
+/// backend moved to k7s-core.
+fn webview_events(app: tauri::AppHandle) -> k7s_core::Events {
+    k7s_core::Events::new(move |event: &str, payload: serde_json::Value| {
+        let _ = app.emit(event, payload);
+    })
+}
 
 /// Build and run the Tauri application.
 ///
@@ -71,6 +85,9 @@ pub fn run() {
                 app.handle(),
                 prefs.log_level.as_deref().unwrap_or(logging::DEFAULT_LEVEL),
             );
+            if let Err(error) = notifications::listen(app.handle()) {
+                tracing::warn!("problem notification activation is unavailable: {error}");
+            }
             crash_reporting::install();
             crash_reporting::set_config(
                 prefs.crash_reporting.unwrap_or(false),
@@ -78,10 +95,14 @@ pub fn run() {
             );
 
             // The ClientManager owns the active client and all connection-scoped
-            // tasks. It needs an AppHandle (to emit events), which only exists once
-            // setup runs — so it's constructed here and put into managed state.
-            let manager = Arc::new(ClientManager::new(app.handle().clone()));
+            // tasks. Its events go to the webview through an AppHandle, which only
+            // exists once setup runs — so it's constructed here and put into
+            // managed state.
+            let manager = Arc::new(ClientManager::new(webview_events(app.handle().clone())));
             app.manage(manager);
+            app.manage(helm_commands::HelmWorkspace::default());
+            app.manage(template_commands::TemplateState::default());
+            app.manage(extensions::Extensions::new(app.handle()));
             // B82: a crashed session can strand a temp kubeconfig; sweep the
             // leftovers at every boot.
             kube::terminal::sweep_orphan_kubeconfigs();
@@ -129,6 +150,17 @@ pub fn run() {
             commands::apply_yaml,
             commands::dry_run_yaml,
             commands::create_resource,
+            template_commands::template_library,
+            template_commands::template_save,
+            template_commands::template_import,
+            template_commands::template_export,
+            template_commands::template_parameters,
+            template_commands::template_render,
+            template_commands::template_save_draft,
+            template_commands::template_create_batch,
+            extensions::extensions_list,
+            extensions::extensions_toggle,
+            extensions::extension_object,
             commands::copy_secret_value,
             commands::notify_problem,
             commands::delete_resource,
@@ -146,10 +178,22 @@ pub fn run() {
             commands::drain_preview,
             commands::get_events,
             commands::get_properties,
+            helm_commands::helm_repositories,
+            helm_commands::helm_repository_edit,
+            helm_commands::helm_chart_search,
+            helm_commands::helm_chart_show,
+            helm_commands::helm_release_preview,
+            helm_commands::helm_release_apply,
+            helm_commands::helm_release_discard,
             commands::get_topology,
             commands::watch_custom_kind,
             commands::node_history,
             commands::pod_history,
+            metrics_commands::prometheus_sources,
+            metrics_commands::prometheus_probe,
+            metrics_commands::metrics_stack_preview,
+            metrics_commands::metrics_stack_installed,
+            metrics_commands::metrics_stack_remove,
             commands::watch_node_stats,
             commands::unwatch_node_stats,
             commands::unwatch_custom_kind,

@@ -4,7 +4,7 @@
  * canvas timeline.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "./EventsTab.module.css";
 import { useStore } from "../../store";
 import { getProvider } from "../../providers";
@@ -14,8 +14,8 @@ import type { EventItem } from "../../providers/types";
 export function EventsTab() {
   const row = useStore((s) => s.selectedRow);
   const kind = useStore((s) => s.nav);
+  const activeCid = useStore((s) => s.activeCid);
   const [events, setEvents] = useState<EventItem[] | null>(null);
-  const [viewMode, setViewMode] = useState<"list" | "timeline">("list");
 
   useEffect(() => {
     if (!row) return;
@@ -32,7 +32,7 @@ export function EventsTab() {
     return () => {
       cancelled = true;
     };
-  }, [row?.uid, row?.namespace, row?.name, kind]);
+  }, [row?.uid, row?.namespace, row?.name, kind, activeCid]);
 
   if (events === null) {
     return <div className={styles.empty}>loading events…</div>;
@@ -49,20 +49,39 @@ export function EventsTab() {
     );
   }
 
+  return <EventViews key={JSON.stringify([activeCid, kind, row?.uid])} events={events} />;
+}
+
+function EventViews({ events }: { events: EventItem[] }) {
+  const [viewMode, setViewMode] = useState<"list" | "timeline">("list");
+  const listRef = useRef<HTMLDivElement>(null);
+  const listScrollTop = useRef(0);
+
+  useLayoutEffect(() => {
+    if (viewMode === "list" && listRef.current) {
+      listRef.current.scrollTop = listScrollTop.current;
+    }
+  }, [viewMode]);
+
   return (
     <div className={styles.wrap}>
-      {events.length >= 2 && (
+      {events.length >= 5 && (
         <div className={styles.toolbar}>
           <div className={styles.viewToggle}>
             <button
               className={`${styles.toggleBtn} ${viewMode === "list" ? styles.toggleActive : ""}`}
+              aria-pressed={viewMode === "list"}
               onClick={() => setViewMode("list")}
             >
               cards
             </button>
             <button
               className={`${styles.toggleBtn} ${viewMode === "timeline" ? styles.toggleActive : ""}`}
-              onClick={() => setViewMode("timeline")}
+              aria-pressed={viewMode === "timeline"}
+              onClick={() => {
+                if (listRef.current) listScrollTop.current = listRef.current.scrollTop;
+                setViewMode("timeline");
+              }}
             >
               timeline
             </button>
@@ -73,7 +92,7 @@ export function EventsTab() {
       {viewMode === "timeline" ? (
         <EventTimeline events={events} />
       ) : (
-        <div className={styles.list}>
+        <div className={styles.list} ref={listRef}>
           {events.map((ev, i) => (
             <div key={i} className={styles.card}>
               <span

@@ -33,11 +33,10 @@ export async function exportDiagnostics(): Promise<void> {
     });
     if (!path) return; // cancelled
 
-    const { context, clusterName } = useStore.getState().connection;
+    const { activeCid } = useStore.getState();
     await invoke("export_diagnostics", {
       path,
-      context,
-      cluster: clusterName,
+      cid: activeCid,
       boundaryTrace: lastBoundaryTrace,
     });
   } catch {

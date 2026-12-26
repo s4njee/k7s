@@ -5,6 +5,8 @@
   "detail-panel": "Deep Inspection & Detail Panel",
   "actions-and-operations": "Actions & Blast-Radius Operations",
   "helm-integration": "Helm Release Lifecycle",
+  "metrics": "Metrics",
+  "extensions": "Extension Authoring",
   "port-forwarding": "Port Forwarding Hub",
   "kubectl-terminal": "Integrated kubectl Terminal",
   "command-palette": "Command Palette (⌘K)"

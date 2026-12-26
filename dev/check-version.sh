@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 #
-# dev/check-version.sh — the three version files must agree, and on a tag push
+# dev/check-version.sh — the application version files must agree, and on a tag push
 # the tag must too (B69).
 #
-# The version lives in package.json, src-tauri/Cargo.toml and
-# src-tauri/tauri.conf.json, and was historically hand-synced — which is how it
-# drifted. This script is the gate: it runs in CI on every push/PR (and before
-# dev/bump.sh moves the version), and fails loudly on disagreement.
+# This gate runs in CI and before dev/bump.sh to keep both front ends and the
+# shared core on the release version.
 #
 # CI tag check: when GITHUB_REF_TYPE=tag (a `v*` tag push), the tag's version
 # must equal the files'. A tag of v0.6.0 pointing at a tree that says 0.5.0 is
@@ -17,26 +15,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-pkg=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -1)
-cargo=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' src-tauri/Cargo.toml | head -1)
-tauri=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
+read_version() {
+  case "$1" in
+    *.json) sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" ;;
+    *.toml) sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$1" ;;
+  esac | head -1
+}
 
-if [[ -z "$pkg" || -z "$cargo" || -z "$tauri" ]]; then
-  echo "could not read a version — are the files where this script expects?" >&2
-  echo "  package.json            -> '$pkg'" >&2
-  echo "  src-tauri/Cargo.toml    -> '$cargo'" >&2
-  echo "  src-tauri/tauri.conf.json -> '$tauri'" >&2
-  exit 1
-fi
-
-if [[ "$pkg" != "$cargo" || "$cargo" != "$tauri" ]]; then
-  echo "version mismatch across the three version files:" >&2
-  echo "  package.json              = $pkg" >&2
-  echo "  src-tauri/Cargo.toml      = $cargo" >&2
-  echo "  src-tauri/tauri.conf.json = $tauri" >&2
-  echo "fix with: dev/bump.sh <version>" >&2
-  exit 1
-fi
+pkg=$(read_version package.json)
+[[ -n "$pkg" ]] || { echo "could not read the version in package.json" >&2; exit 1; }
+for file in src-tauri/tauri.conf.json src-tauri/Cargo.toml crates/k7s-core/Cargo.toml crates/k7s-gpui/Cargo.toml; do
+  version=$(read_version "$file")
+  if [[ "$version" != "$pkg" ]]; then
+    echo "$file has version '$version', expected '$pkg' from package.json" >&2
+    exit 1
+  fi
+done
 
 echo "versions agree: $pkg"
 

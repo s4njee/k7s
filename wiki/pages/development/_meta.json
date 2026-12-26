@@ -1,5 +1,6 @@
 {
   "workflow": "Development Workflow",
   "testing-and-qa": "Testing & QA Strategy",
+  "test-inventory": "Frontend Test Inventory",
   "fixture-cluster": "Fixture Cluster Guide"
 }

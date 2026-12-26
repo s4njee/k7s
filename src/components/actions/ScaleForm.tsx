@@ -7,6 +7,7 @@ import styles from "./ActionList.module.css";
 import { kubectlCommand } from "../../lib/kubectl";
 import { KubectlPreview } from "./KubectlPreview";
 import type { KindId, Row } from "../../providers/types";
+import { useStore } from "../../store";
 
 interface ScaleFormProps {
   kind: KindId;
@@ -26,7 +27,10 @@ function currentReplicas(row: Row): number {
 }
 
 export function ScaleForm({ kind, row, busy, onCancel, onApply }: ScaleFormProps) {
-  const [replicas, setReplicas] = useState(() => currentReplicas(row));
+  const [replicas, setReplicas] = useState(() => {
+    const latest = useStore.getState().rows[kind]?.find((candidate) => candidate.uid === row.uid);
+    return currentReplicas(latest ?? row);
+  });
 
   return (
     <div className={styles.menu}>

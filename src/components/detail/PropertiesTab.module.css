@@ -258,3 +258,15 @@
   font-size: 12px;
   color: var(--text-faint);
 }
+.celCode {
+  display: block;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.celComment { color: var(--text-muted); }
+.celString { color: var(--status-ok); }
+.celLiteral { color: var(--status-warn); }
+.celCall { color: var(--accent); }
+.celOperator { color: var(--text-secondary); }

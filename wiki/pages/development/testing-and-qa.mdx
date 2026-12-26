@@ -11,17 +11,17 @@ k7s employs a multi-tiered testing strategy covering frontend unit/RTL suites, R
 ```
 k7s Test Suite Architecture
 ├── Frontend (Vitest + React Testing Library)
-│   ├── Store & Slice Unit Tests (480+ tests)
+│   ├── Store & Slice Unit Tests
 │   ├── Component Rendering & Interaction Tests
 │   ├── a11y Focus Trapping & Behavior Tests
 │   └── Automated axe Accessibility Audits (Dark & Light themes)
 ├── Rust Backend (Cargo Test)
-│   ├── DTO Mapping & Status Tone Tests (230+ tests)
+│   ├── DTO Mapping & Status Tone Tests
 │   ├── RFC3339 & Log Parsing Heuristics
 │   ├── PTY Terminal & Kubeconfig Isolation
 │   └── Multi-Cluster Lifecycle Management
 ├── Live Cluster Harnesses (src-tauri/examples/*_check.rs)
-│   ├── Kind Fixture Verification (21 suites)
+│   ├── Kind Fixture Verification
 │   ├── Helm Write & Rollback Check
 │   └── Discovery-Based Fixture Detection
 └── End-to-End Tests (WebDriver / tauri-driver)
@@ -31,6 +31,8 @@ k7s Test Suite Architecture
 ---
 
 ## Running Test Suites
+
+The [frontend test inventory](./test-inventory) comes from the docs build's Vitest report.
 
 ### 1. Frontend Tests (Vitest)
 ```bash
@@ -48,4 +50,6 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
 ### 3. Accessibility Testing (axe)
-`src/axe-views.test.tsx` renders all primary views (`ClusterOverview`, `ResourceTable`, `ClusterSwitcher`, `DetailPanel`, `TerminalPanel`) in both Dark and Light themes and asserts zero serious/critical WCAG violations.
+`src/axe-views.test.tsx` checks the Overview, resource table, cluster switcher, detail panel and terminal in both themes. The tests fail on serious or critical axe findings for the applicable structural rules. The release checklist covers contrast in a real webview and the VoiceOver and NVDA flows.
+
+The [packaged-app workflow](https://github.com/s4njee/k7s/actions/workflows/e2e-nightly.yml) runs nightly and on release-candidate tags. Keep the per-step e2e and live-harness ledgers for both release candidates. The [verification notes](https://github.com/s4njee/k7s/blob/main/docs/verification.md) identify the per-platform clean-install checks.

@@ -12,7 +12,7 @@ Designed from the ground up for high fidelity, instant responsiveness, zero tele
 
 ![The k7s Resource Table](/screenshots/01-pods-table.png)
 <div className="screenshot-caption">
-  The resource table: 31+ built-in resource kinds plus discovered CRDs, with live stream counts, delta updates, and backend-driven status coloring.
+  The resource table with live stream counts, delta updates, and backend-driven status coloring.
 </div>
 
 ---
@@ -48,7 +48,7 @@ Designed from the ground up for high fidelity, instant responsiveness, zero tele
 ## Key Capabilities at a Glance
 
 - **Multi-Cluster Rail**: Switch between dozens of clusters instantly without teardown. Connect multiple kubeconfig files, view aggregated problem summaries, and export context QR codes for mobile sync (`mk7s`).
-- **Comprehensive Catalog**: 31+ built-in kinds across Workloads, Network, Config, Storage, Cluster, and RBAC, plus dynamic **Custom Resource Definition (CRD)** lazy discovery with `additionalPrinterColumns`.
+- **Resource catalog** includes workloads, networking, config, storage, cluster and access resources. k7s discovers CRDs and reads their printer columns. [Supported resources](./reference/supported-resources)
 - **Relationship Graph & Properties**: Deep "what is this wired to" relationship resolution. Pods link to ReplicaSets and Deployments, PVCs resolve to PVs, Secrets redact credentials safely, and Helm releases show full revision histories.
 - **Root Node Debug Shell**: Launch an interactive privileged debug pod that `nsenter`s directly into the host namespaces with an explicit consent gate and auto-expiring deadline.
 - **Port-Forwarding Hub**: Manage pod and service forwards with reconnect presets, live status indicators, and one-click browser launch.

@@ -117,8 +117,8 @@
   position: absolute;
   top: 2px;
   bottom: 2px;
-  right: -2px;
-  width: 5px;
+  right: 0;
+  width: 8px;
   cursor: col-resize;
   touch-action: none;
 }

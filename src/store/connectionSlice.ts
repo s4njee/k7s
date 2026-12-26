@@ -12,6 +12,7 @@ import type { StateCreator } from "zustand";
 import type { AppState, ConnectionActions, ConnectionSliceState } from "./types";
 import { getProvider } from "../providers";
 import { sameBookmark } from "../lib/bookmarks";
+import { DEFAULT_METRICS_PREFERENCES, showKindMetrics } from "../lib/settings";
 import { viewId } from "../lib/views";
 import { EMPTY_SELECTION } from "../lib/selection";
 import { emptyRows } from "./dataSlice";
@@ -32,6 +33,7 @@ export const initialConnectionState: ConnectionSliceState = {
   bookmarksByContext: {},
   clusterColors: {},
   clusterNamespaces: {},
+  metricsPreferencesByCid: {},
   savedViewsByCid: {},
   columnPrefsByCid: {},
   forwardPresetsByCid: {},
@@ -62,7 +64,6 @@ export const createConnectionSlice: StateCreator<
         activeTab: s.activeTab,
         logSearch: s.logSearch,
         containerIndex: s.containerIndex,
-        showTimestamps: s.showTimestamps,
         following: s.following,
         logBuffer: s.logBuffer,
         logPrevious: s.logPrevious,
@@ -78,8 +79,8 @@ export const createConnectionSlice: StateCreator<
         selectionByCid: old != null ? { ...s.selectionByCid, [old]: s.selection } : s.selectionByCid,
         detailByCid: old != null ? { ...s.detailByCid, [old]: detail } : s.detailByCid,
         // Restore the incoming cluster's state.
-        nav: s.navByCid[cid] ?? "overview",
-        namespace: s.namespaceByCid[cid] ?? "all",
+        nav: s.navByCid[cid] ?? (old == null ? s.nav : "overview"),
+        namespace: s.namespaceByCid[cid] ?? (old == null ? s.namespace : s.settings.defaultNamespace),
         selection: s.selectionByCid[cid] ?? EMPTY_SELECTION,
         ...restoredDetail,
         connection: s.connections[cid] ?? { phase: "idle", context: cid, clusterName: cid },
@@ -111,6 +112,14 @@ export const createConnectionSlice: StateCreator<
     }),
 
   setContexts: (contexts) => set({ contexts }),
+  setMetricsPreferences: (cid, preferences) => set((s) => {
+    const old = s.metricsPreferencesByCid[cid] ?? DEFAULT_METRICS_PREFERENCES;
+    const visibilityChanged = cid === s.activeCid && showKindMetrics(s.nav, old) !== showKindMetrics(s.nav, preferences);
+    return {
+      metricsPreferencesByCid: { ...s.metricsPreferencesByCid, [cid]: preferences },
+      ...(visibilityChanged ? { sortCol: null, sortDir: "asc" as const } : {}),
+    };
+  }),
   setImportedFiles: (paths) => set({ importedFiles: paths }),
 
   addImportedFile: (path) =>

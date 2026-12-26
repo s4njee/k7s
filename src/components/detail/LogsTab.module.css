@@ -3,6 +3,7 @@
 .toolbar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
@@ -15,6 +16,7 @@
   align-items: center;
   gap: 6px;
   flex: 1;
+  min-width: 112px;
   background: var(--bg-terminal);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
@@ -26,6 +28,7 @@
 }
 .searchInput {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: none;
   color: var(--text-body);
@@ -120,6 +123,9 @@
 .line:hover {
   background: var(--bg-log-hover);
 }
+.anomaly {
+  box-shadow: inset 2px 0 var(--status-warn);
+}
 .lineTs {
   flex: none;
   color: var(--text-log-ts);
@@ -151,6 +157,19 @@
 }
 .lineMsg {
   word-break: break-word;
+  min-width: 0;
+}
+.structured {
+  margin-top: 2px;
+  color: var(--text-primary);
+}
+.structured summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.jsonChildren {
+  padding-inline-start: 12px;
 }
 
 /* ---------- Footer strip ---------- */

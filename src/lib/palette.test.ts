@@ -134,7 +134,10 @@ describe("buildPalette", () => {
     // "applications" is longer than the label "Application", so only matching the
     // id ("argoproj.io/applications") makes this work.
     const out = buildPalette("applications", ctx());
-    expect(out[0]).toMatchObject({ type: "kind", id: "argoproj.io/applications" });
+    expect(out[0]).toMatchObject({ type: "kind", id: "applications" });
+    expect(out).toEqual(expect.arrayContaining([expect.objectContaining({ type: "kind", id: "argoproj.io/applications" })]));
+    expect(buildPalette("argoproj.io/applications", ctx())[0])
+      .toMatchObject({ type: "kind", id: "argoproj.io/applications" });
   });
 
   it("reaches a built-in kind by its id", () => {

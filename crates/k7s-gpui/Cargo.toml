@@ -1,0 +1,69 @@
+[package]
+name = "k7s-gpui"
+description = "k7s on GPUI: the native GUI, styled with the xxplorer Dark design system"
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[package.metadata.packager]
+product-name = "k7s GPUI"
+identifier = "io.k7s.gpui"
+homepage = "https://github.com/s4njee/k7s"
+license-file = "../../LICENSE"
+icons = ["../../src-tauri/icons/32x32.png", "../../src-tauri/icons/128x128.png", "../../src-tauri/icons/128x128@2x.png", "../../src-tauri/icons/icon.icns", "../../src-tauri/icons/icon.ico"]
+
+[[bin]]
+name = "k7s-gpui"
+path = "src/main.rs"
+
+[dependencies]
+# The Kubernetes backend shared with the Tauri app.
+k7s-core = { path = "../k7s-core" }
+
+gpui = { package = "gpui-pre", version = "=0.3.5" }
+# xxplorer's component kit, at the revision xxplorer pins: the search field
+# (with its text field), tooltips and key hints. Same gpui-pre as above.
+mkit = { git = "https://github.com/s4njee/mkit", rev = "7843ec5964d357328c94771c454a4423a7ebf85f", default-features = false, features = ["search-field", "text-field", "text-area", "tooltip", "key-hint"] }
+
+# The backend runs on tokio; GPUI has its own executor. Results and events
+# cross over on futures channels.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+similar = "2.7"
+chrono = "0.4"
+dirs = "5"
+tempfile = "3"
+vt100 = "0.16"
+cargo-packager-updater = "0.2.3"
+
+# Writes the rendered frame to a PNG (`K7S_SNAPSHOT`), for checking the UI
+# without screen-capture rights. Dev only.
+image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
+
+[features]
+snapshot = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.5", features = ["wayland", "x11"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.5", features = ["font-kit"] }
+flate2 = "1"
+libc = "0.2"
+plist = "1"
+tar = "0.4"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.5" }
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# GPUI and the Kubernetes client are unusable at opt-level 0.
+[profile.dev.package."*"]
+opt-level = 2

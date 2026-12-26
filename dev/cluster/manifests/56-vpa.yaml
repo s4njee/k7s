@@ -19,4 +19,15 @@ spec:
         maxAllowed:
           cpu: "1"
           memory: 1Gi
+status:
+  recommendation:
+    containerRecommendations:
+      - containerName: valkyrie-api
+        lowerBound: {cpu: 100m, memory: 128Mi}
+        target: {cpu: 250m, memory: 256Mi}
+        upperBound: {cpu: 500m, memory: 512Mi}
+      - containerName: istio-proxy
+        lowerBound: {cpu: 10m, memory: 20Mi}
+        target: {cpu: 25m, memory: 32Mi}
+        upperBound: {cpu: 50m, memory: 64Mi}
 

@@ -27,6 +27,22 @@ export function customColumnId(c: CustomColumn): string {
 
 const lower = (s: string): string => s.toLowerCase();
 
+/** Complete a saved order with new columns from the kind's current catalog. */
+export function orderedBaseColumns(baseColumns: string[], order?: string[] | null): string[] {
+  const base = baseColumns[0] === "CLUSTER" ? baseColumns.slice(1) : baseColumns;
+  const names = new Map(base.map((name) => [lower(name), name]));
+  const ordered: string[] = [];
+  for (const name of order ?? []) {
+    const key = lower(name);
+    const current = names.get(key);
+    if (current !== undefined) {
+      ordered.push(current);
+      names.delete(key);
+    }
+  }
+  return [...ordered, ...names.values()];
+}
+
 /**
  * The rendered column descriptor for a kind, given its full base column list
  * (which already includes CLUSTER first for the all-clusters problems scope) and
@@ -36,32 +52,11 @@ const lower = (s: string): string => s.toLowerCase();
  */
 export function resolveColumns(baseColumns: string[], prefs?: ColumnPrefs): ColumnRef[] {
   const p = prefs ?? EMPTY_COLUMN_PREFS;
-  const cluster = baseColumns[0] === "CLUSTER";
-  const rest = cluster ? baseColumns.slice(1) : baseColumns;
   const hidden = new Set(p.hidden.map(lower));
-
   const refs: ColumnRef[] = [];
-  if (cluster) refs.push({ name: "CLUSTER", baseIndex: 0 });
-
-  const used = new Set<string>();
-  const push = (name: string, baseIndex: number) => {
-    used.add(lower(name));
-    refs.push({ name, baseIndex });
-  };
-
-  // The configured order, restricted to names that still exist, then the rest of
-  // the base columns in their natural order (so a partial order still shows all).
-  const ordered = p.order
-    ? p.order.filter((n) => rest.some((c) => lower(c) === lower(n)))
-    : rest;
-  for (const name of ordered) {
-    const idx = rest.findIndex((c) => lower(c) === lower(name));
-    if (idx === -1 || hidden.has(lower(name))) continue;
-    push(rest[idx], cluster ? idx + 1 : idx);
-  }
-  for (const name of rest) {
-    if (used.has(lower(name)) || hidden.has(lower(name))) continue;
-    push(name, cluster ? rest.indexOf(name) + 1 : rest.indexOf(name));
+  if (baseColumns[0] === "CLUSTER") refs.push({ name: "CLUSTER", baseIndex: 0 });
+  for (const name of orderedBaseColumns(baseColumns, p.order)) {
+    if (!hidden.has(lower(name))) refs.push({ name, baseIndex: baseColumns.indexOf(name) });
   }
 
   for (const c of p.custom) refs.push({ name: c.name, baseIndex: null, custom: c });
@@ -125,22 +120,13 @@ export function toggleColumnPrefs(p: ColumnPrefs, name: string): ColumnPrefs {
 }
 
 /** Move a base column one position within the configured order (no-op at the ends). */
-export function moveColumnPrefs(p: ColumnPrefs, name: string, dir: -1 | 1): ColumnPrefs {
-  const order = p.order ?? [];
-  const idx = order.findIndex((n) => n === name);
-  if (idx === -1) {
-    // Not yet in the order: build it from the default by inserting beside the
-    // neighbours the config already names.
-    const insert = dir === 1 ? order.length : 0;
-    const next = order.slice();
-    next.splice(insert, 0, name);
-    return { ...p, order: next };
-  }
+export function moveColumnPrefs(p: ColumnPrefs, baseColumns: string[], name: string, dir: -1 | 1): ColumnPrefs {
+  const order = orderedBaseColumns(baseColumns, p.order);
+  const idx = order.indexOf(name);
   const target = idx + dir;
-  if (target < 0 || target >= order.length) return p;
-  const next = order.slice();
-  [next[idx], next[target]] = [next[target], next[idx]];
-  return { ...p, order: next };
+  if (idx < 0 || target < 0 || target >= order.length) return p;
+  [order[idx], order[target]] = [order[target], order[idx]];
+  return { ...p, order };
 }
 
 export function withColumnWidth(p: ColumnPrefs, name: string, width: number): ColumnPrefs {
@@ -175,12 +161,11 @@ export function reorderColumnPrefs(
   from: string,
   to: string,
 ): ColumnPrefs {
-  const order = p.order ?? baseColumns.slice();
+  const order = orderedBaseColumns(baseColumns, p.order);
   const fromIdx = order.findIndex((n) => n === from);
   const toIdx = order.findIndex((n) => n === to);
   if (fromIdx === -1 || toIdx === -1) return p;
-  const next = order.slice();
-  next.splice(fromIdx, 1);
-  next.splice(toIdx, 0, from);
-  return { ...p, order: next };
+  order.splice(fromIdx, 1);
+  order.splice(toIdx, 0, from);
+  return { ...p, order };
 }

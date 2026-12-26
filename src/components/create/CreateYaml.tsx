@@ -14,6 +14,7 @@ import { getProvider } from "../../providers";
 import { CodeEditor } from "../detail/CodeEditor";
 import { KubectlPreview } from "../actions/KubectlPreview";
 import { errDisplay } from "../../lib/errors";
+import { ResourceTemplates } from "./ResourceTemplates";
 
 /** A starter manifest, so an empty editor never greets anyone. */
 const EXAMPLE = `apiVersion: v1
@@ -25,6 +26,19 @@ data:
 `;
 
 export function CreateYaml() {
+  const open = useStore((s) => s.createOpen);
+  const cid = useStore((s) => s.activeCid);
+  const namespace = useStore((s) => s.namespace);
+  const setOpen = useStore((s) => s.setCreateOpen);
+  const workflow = getProvider().templates;
+  if (!open) return null;
+  if (workflow && cid) {
+    return <ResourceTemplates key={cid} workflow={workflow} cid={cid} namespace={namespace} initial={EXAMPLE} onClose={() => setOpen(false)} />;
+  }
+  return <SingleResourceCreate />;
+}
+
+function SingleResourceCreate() {
   const open = useStore((s) => s.createOpen);
   const setOpen = useStore((s) => s.setCreateOpen);
   const namespace = useStore((s) => s.namespace);

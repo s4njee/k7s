@@ -1,48 +1,56 @@
-/**
- * Forward-preset restart after reconnect (B89): when a cluster transitions from
- * stale back to live, start each of that cluster's presets with `autoRestart`
- * opted in. Frontend-only — the backend never auto-restarts forwards.
- *
- * Watches the stale→fresh edge (the same signal the status bar uses): a plain
- * staleness recovery doesn't change the connection phase, so this can't hook the
- * phase transition alone.
- */
-
 import { useEffect } from "react";
 import { useStore } from "../store";
 import { getProvider } from "../providers";
+import type { ForwardInfo, ForwardPreset } from "../providers/types";
 
+type State = ReturnType<typeof useStore.getState>;
+
+function reachable(state: State, cid: string): boolean {
+  return state.connections[cid]?.phase === "connected" && !state.clusterStatusByCid[cid]?.stale;
+}
+
+function matchesPreset(forward: ForwardInfo, preset: ForwardPreset): boolean {
+  return forward.namespace === preset.namespace
+    && (preset.kind === "services" ? forward.service === preset.target : !forward.service && forward.pod === preset.target)
+    && (forward.servicePort ?? forward.remotePort) === preset.remotePort
+    && (preset.localPort === undefined || forward.localPort === preset.localPort);
+}
+
+async function restorePresets(cid: string, presets: ForwardPreset[]): Promise<void> {
+  const provider = getProvider();
+  for (const preset of presets) {
+    if (!reachable(useStore.getState(), cid)) return;
+    try {
+      const old = (await provider.listPortForwards(cid)).find((forward) => matchesPreset(forward, preset));
+      if (old) await provider.stopPortForward(old.id);
+      await provider.startPortForward(
+        { kind: preset.kind, namespace: preset.namespace, name: preset.target },
+        preset.remotePort,
+        preset.localPort ?? old?.localPort,
+        cid,
+      );
+    } catch {
+      // Other presets can still restart. The failed preset remains available.
+    }
+  }
+  const forwards = await provider.listPortForwards(cid);
+  useStore.getState().setPortForwards(cid, forwards);
+}
+
+/** Restore opted-in presets after a successful connection or outage recovery. */
 export function useForwardPresetRestart(): void {
   useEffect(() => {
-    // Previous stale state per cid, so only the true→false edge fires.
-    let prev = new Map<string, boolean>();
-
-    const check = () => {
-      const s = useStore.getState();
-      const now = new Map<string, boolean>();
-      for (const [cid, status] of Object.entries(s.clusterStatusByCid)) {
-        now.set(cid, status?.stale ?? false);
+    const restoring = new Set<string>();
+    return useStore.subscribe((state, previous) => {
+      for (const [cid, presets] of Object.entries(state.forwardPresetsByCid)) {
+        if (restoring.has(cid) || !reachable(state, cid) || reachable(previous, cid)) continue;
+        const enabled = presets.filter((preset) => preset.autoRestart);
+        if (enabled.length === 0) continue;
+        restoring.add(cid);
+        void restorePresets(cid, enabled)
+          .catch(() => {}) // the cluster can disconnect while a restore is in progress
+          .finally(() => restoring.delete(cid));
       }
-      for (const [cid, wasStale] of prev) {
-        if (wasStale && now.get(cid) === false) {
-          for (const p of s.forwardPresetsByCid[cid] ?? []) {
-            if (!p.autoRestart) continue;
-            void getProvider()
-              .startPortForward({ kind: p.kind, namespace: p.namespace, name: p.target }, p.remotePort, p.localPort)
-              .then(async () => {
-                useStore.getState().setPortForwards(cid, await getProvider().listPortForwards());
-              })
-              .catch(() => {
-                // A preset that fails to restart stays listed; the user can retry.
-              });
-          }
-        }
-      }
-      prev = now;
-    };
-
-    const unsub = useStore.subscribe(check);
-    check();
-    return unsub;
+    });
   }, []);
 }

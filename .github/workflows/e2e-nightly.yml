@@ -1,11 +1,12 @@
 # Packaged-app e2e (B83): the golden path driven through tauri-driver/WebDriver
-# against the kind fixture. Runs nightly (and on demand) because WebKit under
+# against the kind fixture. Runs nightly, on demand, and for RC tags. WebKit under
 # xvfb flakes; each run uploads e2e-results.json — the per-step ledger used to
 # judge the seven-day flake rate.
 #
 # Flake gate: once the nightly suite shows <5% flake over 7 days, promote this
 # job (as-is) into release.yml as a required PR/main check and remove the
-# schedule. Until then it stays nightly — informational, never gating.
+# schedule. Until then nightly runs are informational. RC run results are
+# part of the manual acceptance gate in backlog B86.
 #
 # The app under test is the *release* binary built with dev/tauri.e2e.conf.json
 # (window devtools enabled — required for the WebDriver session; the config is
@@ -15,6 +16,9 @@
 name: e2e-nightly
 
 on:
+  push:
+    tags:
+      - 'v*-rc.*'
   schedule:
     # 05:23 UTC — off-peak, off the :00/:30 marks.
     - cron: "23 5 * * *"
@@ -31,7 +35,7 @@ concurrency:
 
 jobs:
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     steps:
@@ -70,7 +74,7 @@ jobs:
       # tauri-driver is binary-only (no lib target), so it can't be a Cargo
       # dependency — install the standalone server. The e2e is a Linux path.
       - name: Install tauri-driver
-        run: cargo install tauri-driver --version 2.0.6
+        run: cargo install tauri-driver --version 2.0.6 --locked
 
       - name: Build the frontend
         run: pnpm run build
@@ -80,15 +84,16 @@ jobs:
       # binary embeds ../dist, so the frontend build above must run first.
       - name: Build the app (e2e config)
         run: |
-          TAURI_CONFIG="$(cat ../dev/tauri.e2e.conf.json)" cargo build --release
+          TAURI_CONFIG="$(cat ../dev/tauri.e2e.conf.json)" cargo build --release --features custom-protocol
         working-directory: src-tauri
 
       - name: Install kind, kubectl, and helm
         run: |
-          curl -Lo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
-          chmod +x /usr/local/bin/kind
-          curl -Lo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x /usr/local/bin/kubectl
+          curl -fsSL -o "$RUNNER_TEMP/kind" https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          # Match the Kubernetes minor shipped by kind v0.26.0.
+          curl -fsSL -o "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.32.0/bin/linux/amd64/kubectl
+          sudo install -m 0755 "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
 
       - uses: azure/setup-helm@v4
 

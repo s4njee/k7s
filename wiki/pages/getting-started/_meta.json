@@ -1,6 +1,7 @@
 {
   "index": "Overview & Prerequisites",
   "installation": "Installation Guide",
+  "local-kind": "Connect to Local kind",
   "demo-mode": "Demo Mode & Fixtures",
   "configuration": "Configuration & Preferences"
 }

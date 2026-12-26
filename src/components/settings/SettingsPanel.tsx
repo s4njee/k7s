@@ -15,6 +15,9 @@
 import { useEffect, useRef } from "react";
 import styles from "./SettingsPanel.module.css";
 import { useStore } from "../../store";
+import { MetricsSettings } from "./MetricsSettings";
+import { ExtensionsSettings } from "./ExtensionsSettings";
+import { getProvider } from "../../providers";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { LIMITS, DEFAULT_SETTINGS, sanitizeSettings, type Settings } from "../../lib/settings";
 import { ACCENTS, UI_FONTS, type Accent } from "../../lib/appearance";
@@ -41,6 +44,7 @@ export function SettingsPanel() {
   const clusterName = useStore((s) => s.connection.clusterName ?? s.activeCid);
   const clusterNamespaces = useStore((s) => s.clusterNamespaces);
   const setClusterNamespace = useStore((s) => s.setClusterNamespace);
+  const extensions = getProvider().extensions;
 
   // Automatic updates (B72): plain store state, driven by lib/updates.ts.
   const updateStatus = useStore((s) => s.status);
@@ -170,7 +174,7 @@ export function SettingsPanel() {
             </Row>
           </Section>
 
-          <Section title="Cluster">
+          <Section title="Metrics">
             <Row
               label="Metrics poll"
               hint={`seconds between CPU/MEM polls${connected ? " — applies on next connect" : ""}`}
@@ -184,7 +188,10 @@ export function SettingsPanel() {
                 onChange={(e) => update({ metricsIntervalSecs: Number(e.target.value) })}
               />
             </Row>
+            {connected && activeCid && <MetricsSettings key={activeCid} cid={activeCid} />}
+          </Section>
 
+          <Section title="Cluster">
             <Row
               label="Status poll"
               hint={`seconds between cluster-status polls${connected ? " — applies on next connect" : ""}`}
@@ -315,6 +322,10 @@ export function SettingsPanel() {
               </div>
             )}
           </Section>
+
+          {extensions && (
+            <Section title="Extensions"><ExtensionsSettings workflow={extensions} /></Section>
+          )}
 
           <Section title="Diagnostics">
             <Row

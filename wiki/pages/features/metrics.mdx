@@ -1,0 +1,15 @@
+# Metrics
+
+The Kubernetes Metrics API supplies current Pod and Node CPU and memory. Prometheus supplies graph history. Each cluster can use the available source independently.
+
+## Choose a Prometheus source
+
+Open **Settings → Metrics**. Automatic selection uses detected Prometheus Services. To use a specific Service, enter `namespace/service:port`, then choose **Test source**. The `up` query reports how many scrape targets are up. **Use manual source** saves the address after a successful probe. Switch back with **Use automatic source**.
+
+The Metrics section also contains the current-usage polling interval and separate Pod and Node visibility controls. Hiding a kind's metrics removes its table metrics and detail charts. Cluster usage remains visible in the status bar.
+
+## Optional stack on local kind
+
+Choose a namespace and Prometheus scrape interval, then select **Preview local stack**. The review shows the chart version, the namespace, every object, and the rendered manifest. **Install local stack** applies the reviewed chart through Helm. Once the targets are up, try the automatic source and open a Pod or Node to see history.
+
+Choose **Review stack removal** and confirm **Uninstall local stack** to let Helm remove the release and its cluster-scoped permissions. The included chart uses temporary Prometheus storage and is intended for a disposable local kind cluster.

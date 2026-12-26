@@ -25,10 +25,10 @@ fn config() -> std::sync::MutexGuard<'static, Config> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether a report would actually be sent (consent on AND an endpoint set).
-pub fn is_enabled() -> bool {
-    let cfg = config();
-    cfg.enabled && !cfg.endpoint.is_empty()
+impl Config {
+    fn endpoint(&self) -> Option<&str> {
+        (self.enabled && !self.endpoint.is_empty()).then_some(self.endpoint.as_str())
+    }
 }
 
 /// Apply the consent + endpoint from Settings (called at boot from prefs and on
@@ -63,10 +63,9 @@ pub fn frontend_error(source: &str, message: &str, stack: Option<&str>) {
 
 /// Send a report — or return without touching the network when not armed.
 fn report(kind: &str, detail: &str) {
-    if !is_enabled() {
+    let Some(endpoint) = config().endpoint().map(str::to_owned) else {
         return;
-    }
-    let endpoint = config().endpoint.clone();
+    };
     // Build the client only now, armed: the off-path never constructs one.
     let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(10)).build() else {
         return;
@@ -87,25 +86,29 @@ fn report(kind: &str, detail: &str) {
 mod tests {
     use super::*;
 
-    /// One sequential pass over the whole gate so the shared CONFIG can't be
-    /// raced by parallel tests: default off, consent-without-endpoint off,
-    /// consent+endpoint on, then off again. The "zero network calls when off"
-    /// acceptance holds by construction — `report` returns before the reqwest
-    /// client is ever built.
-    #[test]
-    fn gating_off_until_consent_and_endpoint() {
-        assert!(!is_enabled(), "off by default");
+    // Keep this gate in one test because CONFIG is shared by the whole process.
+    #[tokio::test]
+    async fn reports_reach_the_endpoint_only_after_consent() {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        assert!(config().endpoint().is_none(), "off by default");
 
         set_config(true, "".into());
-        assert!(!is_enabled(), "consent without an endpoint sends nothing");
+        assert!(config().endpoint().is_none(), "consent without an endpoint sends nothing");
 
-        set_config(true, "https://glitchtip.example.com/api/store/".into());
-        assert!(is_enabled(), "consent + endpoint arms the reporter");
-
-        // Disarmed: `report` is a no-op that never touches the network.
-        set_config(false, "https://glitchtip.example.com/api/store/".into());
-        assert!(!is_enabled());
+        set_config(false, endpoint.clone());
         report("panic", "boom");
         report("frontend_error", "render failed");
+        assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept())
+            .await
+            .is_err());
+
+        set_config(true, endpoint);
+        report("frontend_error", "render failed");
+        let connection = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await;
+        set_config(false, String::new());
+        assert!(connection.expect("consent should reach the local endpoint").is_ok());
     }
 }

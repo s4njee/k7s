@@ -191,16 +191,16 @@ function Gauge({ label, alloc, request, usage, unit }: {
   const reqPct = alloc > 0 ? Math.min(100, Math.round((request / alloc) * 100)) : 0;
   const usePct = alloc > 0 ? Math.min(100, Math.round((usage / 100) * 100)) : 0;
   return (
-    <div className="gauge">
-      <div className="gaugeHeader">
-        <span className="gaugeLabel">{label}</span>
-        <span className="gaugePct">{reqPct}% requested</span>
+    <div className={styles.gauge}>
+      <div className={styles.gaugeHeader}>
+        <span className={styles.gaugeLabel}>{label}</span>
+        <span className={styles.gaugePct}>{reqPct}% requested</span>
       </div>
-      <div className="gaugeBar">
-        <div className="gaugeFill req" style={{ width: `${Math.min(100, reqPct)}%` }} />
-        <div className="gaugeFill use" style={{ width: `${Math.min(100, usePct)}%` }} />
+      <div className={styles.gaugeBar} aria-hidden="true">
+        <div className={`${styles.gaugeFill} ${styles.requestFill}`} style={{ width: `${reqPct}%` }} />
+        <div className={`${styles.gaugeFill} ${styles.usageFill}`} style={{ width: `${usePct}%` }} />
       </div>
-      <div className="gaugeFooter">
+      <div className={styles.gaugeFooter}>
         <span>{alloc.toLocaleString()} {unit}</span>
         <span>{usage > 0 ? `${usage}% used` : "no metrics"}</span>
       </div>

@@ -58,6 +58,7 @@ export function LogsTab() {
 
   // Transient save feedback: which file was written, or why it wasn't.
   const [saveNote, setSaveNote] = useState<string | null>(null);
+  const [anomaliesOnly, setAnomaliesOnly] = useState(false);
 
   // A pod streams its containers; a workload (Deployment/STS/DS) streams the
   // bundle of every matching pod's logs, tagged per line with its pod (B31).
@@ -72,14 +73,24 @@ export function LogsTab() {
   const containerLabel = current === "" ? "(all)" : current;
   const showContainerTag = current === "" && containers.length > 1;
 
+  const anomalies = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const line of logBuffer) {
+      if (line.pattern) counts.set(line.pattern, (counts.get(line.pattern) ?? 0) + 1);
+    }
+    if (![...counts.values()].some((count) => count > 3)) return new Set<string>();
+    return new Set([...counts].filter(([, count]) => count <= 3).map(([pattern]) => pattern));
+  }, [logBuffer]);
+
   // Client-side filter on message + level (buffer itself is untouched).
   const filtered = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
-    if (!q) return logBuffer;
+    if (!q && !anomaliesOnly) return logBuffer;
     return logBuffer.filter(
-      (l) => l.msg.toLowerCase().includes(q) || l.level.toLowerCase().includes(q),
+      (l) => (!anomaliesOnly || (!!l.pattern && anomalies.has(l.pattern))) &&
+        (!q || l.msg.toLowerCase().includes(q) || l.level.toLowerCase().includes(q)),
     );
-  }, [logBuffer, logSearch]);
+  }, [logBuffer, logSearch, anomaliesOnly, anomalies]);
 
   // Offered only when a container has actually restarted — see hasPrevious.
   const showPrevious = hasPrevious(row?.pod?.restarts);
@@ -117,7 +128,7 @@ export function LogsTab() {
       const el = viewportRef.current;
       el.scrollTop = el.scrollHeight;
     }
-  }, [filtered.length, following]);
+  }, [filtered, following]);
 
   // When resuming (following flips on), jump to bottom immediately.
   useEffect(() => {
@@ -138,6 +149,15 @@ export function LogsTab() {
             placeholder="filter logs…"
           />
         </div>
+
+        <button
+          type="button"
+          className={`${styles.toggle} ${anomaliesOnly ? styles.toggleActive : ""}`}
+          onClick={() => setAnomaliesOnly(!anomaliesOnly)}
+          aria-pressed={anomaliesOnly}
+        >
+          anomalies only
+        </button>
 
         {/* Container cycler (cycles through the pod's containers, plus "all").
             A workload bundle has no container to pick — it's every pod already. */}
@@ -223,6 +243,7 @@ export function LogsTab() {
           <LogRow
             key={i}
             line={line}
+            anomaly={!!line.pattern && anomalies.has(line.pattern)}
             showTs={showTimestamps}
             showPod={workload}
             showContainer={showContainerTag || workload}
@@ -253,17 +274,19 @@ export function LogsTab() {
  */
 function LogRow({
   line,
+  anomaly,
   showTs,
   showPod,
   showContainer,
 }: {
   line: LogLine;
+  anomaly: boolean;
   showTs: boolean;
   showPod: boolean;
   showContainer: boolean;
 }) {
   return (
-    <div className={styles.line}>
+    <div className={`${styles.line} ${anomaly ? styles.anomaly : ""}`}>
       {showTs && <span className={styles.lineTs}>{line.ts}</span>}
       {showPod && line.pod && (
         <span
@@ -280,9 +303,45 @@ function LogRow({
       <span className={styles.lineLevel} style={{ color: LEVEL_COLOR[line.level] ?? "var(--text-muted)" }}>
         {line.level}
       </span>
-      <span className={styles.lineMsg} style={{ color: msgColor(line.level) }}>
-        {line.msg}
-      </span>
+      <div className={styles.lineMsg} style={{ color: msgColor(line.level) }}>
+        <span>{line.msg}</span>
+        {/^[\s]*[\[{]/.test(line.msg) && <StructuredLog key={line.msg} message={line.msg} />}
+      </div>
     </div>
+  );
+}
+
+function StructuredLog({ message }: { message: string }) {
+  const [open, setOpen] = useState(false);
+  const entry: unknown = useMemo(() => {
+    if (!open) return undefined;
+    try {
+      return JSON.parse(message) as unknown;
+    } catch {
+      return undefined;
+    }
+  }, [open, message]);
+  return (
+    <details className={styles.structured} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>JSON</summary>
+      {open && (entry === undefined ? <div>Incomplete or invalid JSON</div> : <JsonValue label="root" value={entry} initialOpen />)}
+    </details>
+  );
+}
+
+function JsonValue({ label, value, initialOpen = false }: { label: string; value: unknown; initialOpen?: boolean }) {
+  const [expanded, setExpanded] = useState(initialOpen);
+  if (typeof value !== "object" || value === null) {
+    return <div>{label}: {JSON.stringify(value)}</div>;
+  }
+  const entries = Object.entries(value);
+  const description = Array.isArray(value) ? `[${entries.length} items]` : `{${entries.length} keys}`;
+  return (
+    <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>{label} {description}</summary>
+      {expanded && <div className={styles.jsonChildren}>
+        {entries.map(([key, child]) => <JsonValue key={key} label={key} value={child} />)}
+      </div>}
+    </details>
   );
 }

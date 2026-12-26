@@ -7,21 +7,37 @@ on:
       - main
     paths:
       - 'wiki/**'
+      - 'README.md'
+      - 'dev/wiki-*.mjs'
+      - 'src/**'
+      - 'src-tauri/src/lib.rs'
+      - 'crates/k7s-core/src/error.rs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/deploy-docs.yml'
+  pull_request:
+    paths:
+      - 'wiki/**'
+      - 'README.md'
+      - 'dev/wiki-*.mjs'
+      - 'src/**'
+      - 'src-tauri/src/lib.rs'
+      - 'crates/k7s-core/src/error.rs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: 'pages'
+  group: ${{ github.event_name == 'pull_request' && format('docs-{0}', github.ref) || 'pages' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,28 +45,54 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
-      - name: Install wiki dependencies
+      - uses: pnpm/action-setup@v4
+
+      - name: Install the app and wiki dependencies
         run: |
-          cd wiki
-          npm install
+          pnpm install --frozen-lockfile
+          npm ci --prefix wiki
+
+      - name: Verify generated references and collect the test inventory
+        run: |
+          node --experimental-strip-types dev/wiki-reference.mjs --check
+          pnpm exec vitest run --maxWorkers=4 --reporter=json --outputFile="$RUNNER_TEMP/wiki-tests.json"
+          node --experimental-strip-types dev/wiki-reference.mjs --test-report "$RUNNER_TEMP/wiki-tests.json" --check-readme-tests
+
+      - name: Capture demo screenshots
+        env:
+          VITE_DEMO: '1'
+        run: |
+          CHROME_BIN="$(command -v google-chrome)" || CHROME_BIN="$(command -v chromium)"
+          export CHROME_BIN
+          pnpm exec vite --host 127.0.0.1 --port 5199 --strictPort > "$RUNNER_TEMP/wiki-vite.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-delay 1 --retry-connrefused --fail --silent http://127.0.0.1:5199/ > /dev/null
+          node dev/wiki-shots.mjs
 
       - name: Build and export static wiki
         env:
           NODE_ENV: production
           BASE_PATH: /k7s
+          NEXT_TELEMETRY_DISABLED: '1'
         run: |
           cd wiki
           npm run build
           touch out/.nojekyll
 
       - name: Upload GitHub Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: wiki/out
 
   deploy:
+    if: github.event_name != 'pull_request'
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

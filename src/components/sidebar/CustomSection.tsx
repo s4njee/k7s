@@ -8,14 +8,16 @@ import { useEffect, useMemo, useState } from "react";
 import styles from "./Sidebar.module.css";
 import { GROUP_LABELS } from "../../lib/kinds";
 import type { CustomKind } from "../../providers/types";
+import type { KindContribution } from "../../../packages/k7s-extension-api";
 
 interface CustomSectionProps {
   kinds: CustomKind[];
   nav: string;
   setNav: (id: string) => void;
+  navigation?: ReadonlyMap<string, KindContribution["navigation"]>;
 }
 
-export function CustomSection({ kinds, nav, setNav }: CustomSectionProps) {
+export function CustomSection({ kinds, nav, setNav, navigation }: CustomSectionProps) {
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
@@ -35,8 +37,10 @@ export function CustomSection({ kinds, nav, setNav }: CustomSectionProps) {
       if (list) list.push(k);
       else byGroup.set(k.group, [k]);
     }
-    return [...byGroup];
-  }, [visible]);
+    return [...byGroup].map(([group, groupKinds]) => [group, groupKinds.sort((a, b) =>
+      (navigation?.get(a.id)?.order ?? 0) - (navigation?.get(b.id)?.order ?? 0),
+    )] as const);
+  }, [visible, navigation]);
 
   // Open the group holding the active kind, so a selection restored from prefs
   // (or made before a reconnect) is visible rather than hidden inside a fold.
@@ -104,6 +108,7 @@ export function CustomSection({ kinds, nav, setNav }: CustomSectionProps) {
                     title={`${ck.kind} · ${ck.group}/${ck.version}`}
                     aria-current={active ? "page" : undefined}
                   >
+                    {navigation?.get(ck.id)?.icon && <span className={styles.navIcon}>{navigation.get(ck.id)?.icon}</span>}
                     <span className={styles.navLabel}>{ck.kind}</span>
                   </button>
                 );

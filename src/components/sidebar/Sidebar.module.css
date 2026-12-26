@@ -14,13 +14,16 @@
 /* ---------- Cluster switcher ---------- */
 
 .switcher {
+  --switcher-inset: 10px;
+  --switcher-bottom: 8px;
   position: relative;
-  padding: 10px 10px 8px;
+  padding: 10px var(--switcher-inset) var(--switcher-bottom);
   border-bottom: 1px solid var(--border-default);
 }
 
 .switcherButton {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 9px;
   padding: 8px 10px;
@@ -106,10 +109,13 @@
 .switcherText {
   flex: 1;
   min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 .clusterName {
   font-weight: 600;
   font-size: 12.5px;
+  line-height: 16px;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -117,11 +123,18 @@
 }
 .statusLine {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 5px;
   font-size: 10.5px;
   color: var(--text-muted);
   font-family: var(--font-mono);
+  line-height: 14px;
+}
+.statusText {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dot {
   width: 6px;
@@ -130,6 +143,7 @@
   flex: none;
 }
 .chevron {
+  flex: none;
   color: var(--text-muted);
   font-size: 9px;
 }
@@ -137,24 +151,31 @@
 /* Dropdown menu of kubeconfig contexts. */
 .menu {
   position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 56px;
+  inset-inline: var(--switcher-inset);
+  top: calc(100% - var(--switcher-bottom) + 4px);
   z-index: 50;
+  padding: 4px;
   background: var(--bg-control);
   border: 1px solid var(--border-menu);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-menu);
-  overflow: hidden;
 }
-.menuRow {
+.contexts {
+  max-height: min(45vh, 320px);
+  overflow-y: auto;
+}
+.menuRow,
+.importButton {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  cursor: pointer;
+  border-radius: var(--radius-sm);
 }
-.menuRow:hover {
+.menuRow {
+  gap: 4px;
+  padding-right: 4px;
+}
+.menuRow:hover,
+.importButton:hover {
   background: var(--bg-hover-strong);
 }
 .menuRowActive {
@@ -169,18 +190,38 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  text-align: left;
+  padding: 6px 0 6px 8px;
+  border-radius: var(--radius-sm);
+}
+.menuIdentity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.menuName,
+.menuEnv {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .menuName {
-  flex: 1;
-  min-width: 0;
   font-size: 12.5px;
+  line-height: 16px;
   color: var(--text-primary);
 }
 .menuEnv {
   font-family: var(--font-mono);
   font-size: 10px;
+  line-height: 14px;
   color: var(--text-muted);
+}
+.menuEmpty {
+  padding: 8px;
+  color: var(--text-muted);
+}
+.menu button:focus-visible {
+  outline-offset: -2px;
 }
 /* Show this context as a QR sequence for mk7s on a phone (M9). */
 .qrBtn {
@@ -205,7 +246,12 @@
 .menuDivider {
   height: 1px;
   background: var(--border-default);
-  margin: 2px 0;
+  margin: 4px 0;
+}
+.importButton {
+  width: 100%;
+  gap: 8px;
+  padding: 6px 8px;
 }
 /* The "＋" glyph on the import row, sized to align with the context dots. */
 .importIcon {
@@ -277,6 +323,7 @@
    item in weight: it's clickable like an item, but names a group, not a kind. */
 .navGroup {
   display: flex;
+  width: calc(100% - 16px);
   align-items: center;
   gap: 6px;
   margin: 1px 8px;
@@ -308,13 +355,9 @@
   text-overflow: ellipsis;
 }
 
-/* A kind nested under its API group — indented to sit under the group's label,
-   and iconless (the group row carries the visual anchor). */
-.navItemNested {
-  padding-left: 28px;
-}
 .navItem {
   display: flex;
+  width: calc(100% - 16px);
   align-items: center;
   gap: 9px;
   margin: 1px 8px;
@@ -325,6 +368,10 @@
      the label doesn't shift when a row becomes active. */
   border-left: 2px solid transparent;
 }
+/* Nested kinds align with the group label. */
+.navItemNested {
+  padding-left: 28px;
+}
 .navItem:hover {
   background: var(--bg-hover);
 }
@@ -334,6 +381,7 @@
 }
 .navIcon {
   width: 14px;
+  flex: none;
   text-align: center;
   font-size: 11px;
   color: var(--text-faint);
@@ -343,6 +391,10 @@
 }
 .navLabel {
   flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12.5px;
   color: var(--text-nav-inactive);
 }
@@ -350,6 +402,8 @@
   color: var(--text-primary);
 }
 .navCount {
+  flex: none;
+  order: 1;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-muted);

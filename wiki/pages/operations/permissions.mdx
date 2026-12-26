@@ -1,0 +1,24 @@
+# Kubernetes permissions
+
+k7s uses the Kubernetes identity in the selected kubeconfig context. Begin with read access in the namespaces you intend to inspect. The [Kubernetes RBAC reference](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) explains Roles and RoleBindings.
+
+| Task | Kubernetes access |
+|---|---|
+| Live tables | `get`, `list` and `watch` for each kind you open |
+| Cluster-wide table or Namespace and Node views | Access to the corresponding cluster-wide resource or namespaces |
+| Pod logs, exec and port-forward | `get pods/log`, `create pods/exec` and `create pods/portforward`, respectively |
+| Resource create, edit and delete | `create`, `patch` or `delete` on the selected resource. The preview uses the API's dry-run with the same permission |
+| Helm release inspection | `get` and `list` on Secrets used by Helm's default storage driver |
+| Helm install or upgrade | Access to Helm release storage plus all API operations required by the chart |
+| Current usage | `get` and `list` for the Metrics API objects you view |
+| Prometheus history | Service discovery uses `list services`. Queries need access to the selected Service's `services/proxy` subresource |
+
+Check the active identity's grants before changing a role:
+
+```bash
+kubectl --context my-context auth can-i list pods -n staging
+kubectl --context my-context auth can-i get pods --subresource=log -n staging
+kubectl --context my-context auth can-i get services --subresource=proxy -n monitoring
+```
+
+A forbidden watcher is marked on its table and can recover after a permission change. The [error reference](../reference/error-codes) lists the corresponding recovery hint. The local metrics stack includes cluster-scoped permissions in its review because it scrapes Node data.

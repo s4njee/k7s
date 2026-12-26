@@ -1,22 +1,9 @@
-import { Callout } from 'nextra/components'
+# Updates and releases
 
-# Auto-Updates & Release Pipeline
+**Settings → Software Updates** shows the app version and can check the project's GitHub Releases update endpoint. The app checks automatically in the background when a compatible channel is available. Review the new version before installing and restarting.
 
-k7s features an integrated, cryptographic auto-update system powered by `tauri-plugin-updater` and GitHub Releases.
+The [v0.6.0 asset list](https://github.com/s4njee/k7s/releases/expanded_assets/v0.6.0) has no updater manifest or payload signatures. Install that release from the [platform instructions](../getting-started/installation).
 
----
+k7s uses [Tauri's signed updater](https://v2.tauri.app/plugin/updater/) with an embedded verification key. The release workflow only assembles the update manifest when the matching packages and signatures exist. A signed update channel and an end-to-end upgrade and rejection pass are launch gates.
 
-## Update Mechanism
-
-- **Passive Checks:** Checks quietly for new versions on launch and periodically in the background.
-- **Status Bar Badge:** When a new update is available, a non-intrusive update indicator appears in the status bar.
-- **Settings UI:** Open **Settings → Software Updates** to view the current version, check for updates, or trigger a download and restart.
-
----
-
-## Signature Verification
-
-Updates are signed using an **Ed25519** keypair independent of Apple's Developer ID:
-- The public key is embedded inside `src-tauri/tauri.conf.json`.
-- The release workflow signs the update bundle using `TAURI_SIGNING_PRIVATE_KEY` stored securely in GitHub Actions secrets.
-- The app verifies the cryptographic signature before unpacking any update payload, preventing tampering or unauthorized binary delivery.
+Apple Developer ID signing and notarization apply to the macOS app distribution. The updater signature is a separate verification step. The [platform evidence](../getting-started/installation#platform-evidence) records which package paths have been exercised.

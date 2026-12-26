@@ -51,6 +51,12 @@ export interface KindMeta {
  */
 export const KIND_META: Record<ResourceKind, KindMeta> = {
   // ---- Workloads ----
+  applications: {
+    group: "workloads",
+    label: "Applications",
+    icon: "▦",
+    columns: ["INSTANCE", "NAMESPACE", "NAME", "VERSION", "MANAGED BY", "RESOURCES", "PODS", "HEALTH"],
+  },
   pods: {
     group: "workloads",
     label: "Pods",
@@ -302,7 +308,7 @@ export const KIND_META: Record<ResourceKind, KindMeta> = {
     group: "cluster",
     label: "ValidatingAdmissionPolicies",
     icon: "§",
-    columns: ["NAME", "FAILURE POLICY", "VALIDATIONS", "AGE"],
+    columns: ["NAME", "FAILURE POLICY", "VALIDATIONS", "PARAM KIND", "AGE"],
   },
   validatingadmissionpolicybindings: {
     group: "cluster",
@@ -314,7 +320,7 @@ export const KIND_META: Record<ResourceKind, KindMeta> = {
     group: "cluster",
     label: "MutatingAdmissionPolicies",
     icon: "✎",
-    columns: ["NAME", "FAILURE POLICY", "MUTATIONS", "AGE"],
+    columns: ["NAME", "FAILURE POLICY", "MUTATIONS", "PARAM KIND", "AGE"],
   },
   mutatingadmissionpolicybindings: {
     group: "cluster",
@@ -385,11 +391,17 @@ export const GROUP_ORDER: NavGroup[] = [
 
 /**
  * Kinds with a properties gatherer (B13, B18). Must match the `match` in
- * src-tauri/src/kube/properties.rs `gather` — a kind listed here without a
+ * crates/k7s-core/src/kube/properties.rs — a kind listed here without a
  * gatherer would show a tab that only ever errors, and one with a gatherer but
  * missing here just doesn't offer the tab.
  */
 export const KINDS_WITH_PROPERTIES: ReadonlySet<string> = new Set<string>([
+  "autoscaling.k8s.io/verticalpodautoscalers",
+  "leases",
+  "validatingadmissionpolicies",
+  "validatingadmissionpolicybindings",
+  "mutatingadmissionpolicies",
+  "mutatingadmissionpolicybindings",
   "pods",
   "deployments",
   "services",
@@ -448,6 +460,7 @@ export const DETAIL_TABS: { id: DetailTabId; label: string }[] = [
  * `start_workload_logs` kinds.
  */
 const LOG_BUNDLE_KINDS: ReadonlySet<string> = new Set([
+  "applications",
   "deployments",
   "statefulsets",
   "daemonsets",
@@ -497,7 +510,8 @@ export function hasLogs(kind: KindId, isPod: boolean): boolean {
  * again the same tab either way. A Helm release has no Kubernetes events of its
  * own.
  */
-export function tabsFor(kind: KindId, isPod: boolean): DetailTabId[] {
+export function tabsFor(kind: KindId, isPod: boolean, showMetrics = true, extensionProperties = false): DetailTabId[] {
+  if (kind === "applications") return ["topology", "logs"];
   return DETAIL_TABS.filter((t) => {
     switch (t.id) {
       case "logs":
@@ -505,9 +519,9 @@ export function tabsFor(kind: KindId, isPod: boolean): DetailTabId[] {
       case "shell":
         return isPod || kind === "nodes";
       case "properties":
-        return KINDS_WITH_PROPERTIES.has(kind);
+        return extensionProperties || KINDS_WITH_PROPERTIES.has(kind) || isGatewayKind(kind);
       case "metrics":
-        return isPod || kind === "nodes";
+        return showMetrics && (isPod || kind === "nodes");
       case "events":
         return kind !== "helm";
       case "diff":
@@ -518,7 +532,7 @@ export function tabsFor(kind: KindId, isPod: boolean): DetailTabId[] {
         // The graph walks ownership + selector/backend references, which only
         // the workload/network/config kinds carry (B55). A Helm release is a
         // rendered manifest, not a real object.
-        return TOPOLOGY_KINDS.has(kind);
+        return TOPOLOGY_KINDS.has(kind) || isGatewayKind(kind);
       default:
         return true;
     }
@@ -537,6 +551,15 @@ export function tabsFor(kind: KindId, isPod: boolean): DetailTabId[] {
  */
 export function isCustomKind(id: KindId): boolean {
   return id.includes("/");
+}
+
+export const GATEWAY_ORDER = [
+  "gatewayclasses", "gateways", "listenersets", "httproutes", "grpcroutes",
+  "tcproutes", "udproutes", "tlsroutes", "referencegrants", "backendtlspolicies",
+].map((plural) => `gateway.networking.k8s.io/${plural}`);
+
+export function isGatewayKind(id: KindId): boolean {
+  return GATEWAY_ORDER.includes(id);
 }
 
 /**
@@ -631,7 +654,7 @@ export function kindMeta(id: KindId, customKinds: CustomKind[]): KindMeta | unde
   const ck = customKinds.find((k) => k.id === id);
   if (!ck) return undefined;
   return {
-    group: "custom",
+    group: isGatewayKind(id) ? "network" : "custom",
     // The Kind name reads better than the plural ("Application", not "applications").
     label: ck.kind,
     icon: CUSTOM_ICON,

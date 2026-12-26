@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 **Versioning.** A minor version (0.x) advances per release-map row in
-[`backlog-v6.md`](backlog-v6.md) — each row is one themed release; a patch
+[`backlog.md`](backlog.md) — each row is one themed release; a patch
 (0.x.y) is a bug fix. A release is `dev/bump.sh X.Y.Z` → commit → tag
 `vX.Y.Z` → push. `dev/bump.sh` keeps the three files that carry the version
 (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`) in sync,
@@ -14,11 +14,31 @@ and CI refuses a tag whose three versions disagree.
 
 ## [Unreleased]
 
+### Fixed
+
+- Column reordering works across table headers and stays in sync with the
+  column menu. Saved views restore the saved column configuration and sort.
+- Helm-owned metadata is read-only in Properties and rejected by the backend.
+- Opted-in port-forward presets restart on their own cluster after reconnect.
+  Service forwards select a published TCP port by default.
+- Diagnostics exports include scoped watcher health and typed Kubernetes
+  errors. The settings export includes only diagnostic preferences.
+
 ## [0.6.0] - 2026-08-18
 
 
 ### Added
 
+- Cluster overview (B79) with capacity, node readiness, workload health,
+  recent warnings and the most urgent Problems.
+- Per-cluster saved views (B60) accessible from the toolbar or ⌘K.
+- Configurable table columns and CSV export (B87).
+- Label and annotation editing, RBAC-aware actions and kubectl previews (B88).
+- Port-forward manager with editable local ports and reconnect presets (B89).
+- Component contract tests, kind integration CI and nightly packaged-app
+  smoke tests (B83).
+- Keyboard navigation, modal focus management and axe coverage in both
+  palettes (B84).
 - Integrated kubectl terminal (B82): ⌘T (or the statusbar "❯ terminal" pill)
   opens a per-cluster terminal that spawns your shell on a real pty
   (portable-pty — the VS Code/Lens-style crate) with `KUBECONFIG` pointed at a

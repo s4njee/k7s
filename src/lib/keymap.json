@@ -1,0 +1,16 @@
+{
+  "palette": { "keys": ["k"], "primary": true, "description": "Toggle the command palette." },
+  "commandMode": { "keys": [":"], "description": "Open the command palette outside a text field." },
+  "terminal": { "keys": ["t"], "primary": true, "description": "Open or focus a kubectl terminal for the active cluster." },
+  "cluster": { "range": [1, 9], "primary": true, "description": "Switch to the corresponding connected cluster." },
+  "dismiss": { "keys": ["Escape"], "description": "Dismiss the active overlay, selection, filter, or detail panel." },
+  "down": { "keys": ["j", "ArrowDown"], "description": "Move the highlight down one row." },
+  "up": { "keys": ["k", "ArrowUp"], "description": "Move the highlight up one row." },
+  "first": { "keys": ["g"], "repeat": true, "description": "Jump to the first row." },
+  "last": { "keys": ["G"], "description": "Jump to the last row." },
+  "inspect": { "keys": ["Enter"], "description": "Inspect the highlighted row." },
+  "filter": { "keys": ["/"], "description": "Focus the table filter." },
+  "previousTab": { "keys": ["["], "description": "Open the preceding detail tab." },
+  "nextTab": { "keys": ["]"], "description": "Open the following detail tab." },
+  "tabArrows": { "keys": ["ArrowLeft", "ArrowRight"], "description": "Cycle tabs when the detail tab strip has focus." }
+}

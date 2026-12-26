@@ -16,6 +16,7 @@
 import { useEffect, useState } from "react";
 import styles from "./PodSparklines.module.css";
 import { getProvider } from "../../providers";
+import { useStore } from "../../store";
 import { formatCpu, formatMem } from "../../lib/format";
 import type { PodPoint, PodResources } from "../../providers/types";
 
@@ -29,12 +30,14 @@ export function PodSparklines({
   resources?: PodResources;
 }) {
   const [points, setPoints] = useState<PodPoint[] | null>(null);
+  const activeCid = useStore((s) => s.activeCid);
+  const source = useStore((s) => s.metricsPreferencesByCid[s.activeCid ?? ""]?.source ?? null);
 
   useEffect(() => {
     let cancelled = false;
     setPoints(null);
     void getProvider()
-      .podHistory(namespace, name)
+      .podHistory(namespace, name, source, activeCid ?? undefined)
       .then((p) => {
         if (!cancelled) setPoints(p);
       })
@@ -47,7 +50,7 @@ export function PodSparklines({
     return () => {
       cancelled = true;
     };
-  }, [namespace, name]);
+  }, [namespace, name, source, activeCid]);
 
   // Nothing to draw (no Prometheus, or too few points) — the header stays
   // exactly as it was before B44.
@@ -59,38 +62,35 @@ export function PodSparklines({
   const memLimit = resources?.memLimitBytes;
   const memRequest = resources?.memRequestBytes;
 
-  // Compute thresholds for tinting
-  const cpuLimitPct = cpuLimit ? (latest.cpuMillis / cpuLimit) * 100 : 0;
-  const memLimitPct = memLimit ? (latest.memBytes / memLimit) * 100 : 0;
-  const cpuWarn = cpuLimitPct > 95;
-  const cpuWarnAmber = cpuLimitPct > 80 && !cpuWarn;
-  const memWarn = memLimitPct > 95;
-  const memWarnAmber = memLimitPct > 80 && !memWarn;
-
   return (
     <div className={styles.row}>
       <SparklineCell
         label="cpu"
         value={formatCpu(latest.cpuMillis)}
         series={points.map((p) => p.cpuMillis)}
-        color="var(--accent)"
+        color={historyColor(latest.cpuMillis, cpuLimit, "var(--accent)")}
+        format={formatCpu}
         limit={cpuLimit}
         request={cpuRequest}
-        warn={cpuWarn}
-        warnAmber={cpuWarnAmber}
       />
       <SparklineCell
         label="mem"
         value={formatMem(latest.memBytes)}
         series={points.map((p) => p.memBytes)}
-        color="var(--status-ok)"
+        color={historyColor(latest.memBytes, memLimit, "var(--status-ok)")}
+        format={formatMem}
         limit={memLimit}
         request={memRequest}
-        warn={memWarn}
-        warnAmber={memWarnAmber}
       />
     </div>
   );
+}
+
+function historyColor(usage: number, limit: number | null | undefined, regular: string): string {
+  const ratio = limit ? usage / limit : 0;
+  if (ratio > 0.95) return "var(--status-err)";
+  if (ratio > 0.8) return "var(--status-warn)";
+  return regular;
 }
 
 /** One labelled sparkline: the label + current value, with the history below.
@@ -101,22 +101,24 @@ function SparklineCell({
   value,
   series,
   color,
+  format,
   limit,
   request,
-  warn,
-  warnAmber,
 }: {
   label: string;
   value: string;
   series: number[];
   color: string;
+  format: (value: number) => string;
   limit?: number | null;
   request?: number | null;
-  warn?: boolean;
-  warnAmber?: boolean;
 }) {
+  const metric = label.toUpperCase();
+  const details = [`${metric} ${value}`];
+  if (request != null) details.push(`request ${format(request)}`);
+  if (limit != null) details.push(`limit ${format(limit)}`);
   return (
-    <div className={styles.cell}>
+    <div className={styles.cell} title={details.join(" · ")}>
       <div className={styles.head}>
         <span className={styles.label}>{label}</span>
         <span className={styles.value}>{value}</span>
@@ -126,8 +128,7 @@ function SparklineCell({
         color={color}
         limit={limit}
         request={request}
-        warn={warn}
-        warnAmber={warnAmber}
+        label={`${metric} history`}
       />
     </div>
   );
@@ -145,15 +146,13 @@ function Sparkline({
   color,
   limit,
   request,
-  warn,
-  warnAmber,
+  label,
 }: {
   series: number[];
   color: string;
   limit?: number | null;
   request?: number | null;
-  warn?: boolean;
-  warnAmber?: boolean;
+  label: string;
 }) {
   const dataMin = Math.min(...series);
   const min = Math.min(dataMin, 0);
@@ -176,34 +175,9 @@ function Sparkline({
   const limitY = limit != null ? H - PAD - ((limit - min) / span) * (H - PAD * 2) : null;
   const requestY = request != null ? H - PAD - ((request - min) / span) * (H - PAD * 2) : null;
 
-  // Warning tints: red above 95%, amber 80-95%
-  const warnAmberY = max - (max - min) * 0.8;
-  const warnRedY = max - (max - min) * 0.95;
-
   return (
-    <svg className={styles.spark} width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
-      {/* Inline style (not an attribute) so the CSS var resolves. */}
-      {/* Warning tints (B58): red >95%, amber 80-95% */}
-      {warn && (
-        <>
-          <rect
-            x={0}
-            y={0}
-            width={W}
-            height={H - Math.max(warnRedY, 0)}
-            style={{ fill: "var(--status-err)", opacity: 0.12 }}
-          />
-          {warnAmber && (
-            <rect
-              x={0}
-              y={Math.max(warnRedY, 0)}
-              width={W}
-              height={Math.max(0, warnRedY - warnAmberY)}
-              style={{ fill: "var(--status-warn)", opacity: 0.12 }}
-            />
-          )}
-        </>
-      )}
+    <svg className={styles.spark} width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+      <path d={area} style={{ fill: color, opacity: 0.14 }} />
       {/* Limit line (solid red) */}
       {limitY != null && (
         <line
@@ -222,10 +196,9 @@ function Sparkline({
           x2={W}
           y2={requestY}
           className={styles.requestLine}
+          strokeDasharray="3 2"
         />
       )}
-      {/* Inline style (not an attribute) so the CSS var resolves. */}
-      <path d={area} style={{ fill: color, opacity: 0.14 }} />
       <path d={line} style={{ fill: "none", stroke: color, strokeWidth: 1.4 }} />
     </svg>
   );

@@ -9,6 +9,11 @@ A Lens-style **Kubernetes visual monitor** built as a [Tauri](https://tauri.app)
 
 Left navigation over all common resource kinds, live resource tables with namespace filtering, and a pod detail panel with **streaming logs**, **YAML view/edit/apply**, and **Events**.
 
+<!-- BEGIN GENERATED RESOURCE COUNTS -->
+The [resource catalog](wiki/pages/reference/supported-resources.mdx) includes
+**40 built-in Kubernetes tables** and **10 Gateway API views**.
+<!-- END GENERATED RESOURCE COUNTS -->
+
 > Design source of truth: [`design/README.md`](design/README.md) (exact tokens/spacing) and the interactive prototype [`design/K8s Monitor.dc.html`](design/). See [`plan.md`](plan.md) for architecture and [`tasks.md`](tasks.md) for the epic/story breakdown.
 
 ## Screenshots
@@ -18,8 +23,8 @@ cluster. Regenerate with `pnpm dev:shots` (see [`dev/shots.mjs`](dev/shots.mjs))
 
 ![The resource table](docs/screenshots/01-pods-table.png)
 
-*The resource table: 22 built-in kinds plus discovered CRDs, with live counts and
-backend-driven status colouring.*
+*The resource table shows built-in kinds and discovered CRDs with live counts
+and backend-driven status colouring.*
 
 ![Logs](docs/screenshots/02-logs.png)
 
@@ -49,8 +54,8 @@ one. Filesystems are sorted fullest-first.*
 
 ## Features
 
-- **Cluster switcher** fed by your kubeconfig contexts; switching tears down and rebuilds all live streams. **Import kubeconfig** adds contexts from any kubeconfig file via a native file picker (defaulted to kubectl's `~/.kube/config`), and they connect via their source file. **▣** on a context row shows a cycling QR of that context so **mk7s** on a phone can scan it in (M9).
-- **22 resource kinds** watched live across Workloads, Network, Config, Storage and Cluster — plus any **CRDs** the cluster defines, discovered on connect and watched *lazily*, so a cluster with hundreds of CRDs doesn't open hundreds of streams. Sidebar counts and a "watch: N streams active" footer.
+- **Cluster switcher** changes the active context while retaining connected cluster sessions and their live streams. **Import kubeconfig** adds contexts from a file chosen in the native picker. **▣** on a context row shows a cycling QR for **mk7s** on a phone (M9).
+- **Live resource watches** across Workloads, Network, Config, Storage, Cluster, Helm and Access. CRDs are discovered on connect and watched when opened. The sidebar shows resource counts and the number of active streams.
 - **Resource tables** with per-kind columns, namespace filtering, label-selector filtering (`app=web,tier=api`), sorting, and status coloring driven by the backend. Large tables are windowed.
 - **Detail panels** for every kind: follow/pause **log streaming** (container cycler, interleaved multi-container, `previous`-container reads for crash loops, since-windows, save-to-file), **YAML** view/edit/apply, **Events**, and a **Properties** view answering "what is this actually wired to".
 - **Related-resource navigation** — references are links. A pod's owner resolves *through* its ReplicaSet to the Deployment; a claim opens its volume; an event opens the object it's about. A reference that doesn't resolve says so instead of linking to a 404.
@@ -149,10 +154,16 @@ npm run tauri:dev                # launch against context kind-k7s-dev
 
 ## Testing
 
+<!-- BEGIN GENERATED FRONTEND TEST COUNTS -->
+Vitest covers **516 passing cases in 58 files**.
+See the [frontend test inventory](https://s4njee.github.io/k7s/development/test-inventory) for the docs build results.
+<!-- END GENERATED FRONTEND TEST COUNTS -->
+
 ```bash
 npm run typecheck                          # tsc --noEmit
 npm test                                   # vitest — unit + RTL component tests (B83)
-cargo test  --manifest-path src-tauri/Cargo.toml   # DTO mapping, log parser, quantities
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path crates/k7s-core/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ./dev/verify.sh                            # all of the above in one command (CI's gates)
 ```
@@ -215,6 +226,32 @@ artifacts — the app degrades to "no update available". See
 [`dev/updater-manifest.mjs`](dev/updater-manifest.mjs) for how `latest.json` is
 assembled.
 
+### Native GPUI preview
+
+From `crates/k7s-gpui`, build with `cargo build --release --locked`. Install
+Cargo Packager with `cargo install cargo-packager --version 0.11.8 --locked`, then
+run `cargo packager --release --formats app` on macOS. Use `appimage` on Linux
+and `nsis` on Windows.
+
+The Native GPUI workflow builds all three packages. To stage signed update
+assets, run it on a release tag with **Sign update packages** enabled. Configure
+`K7S_GPUI_UPDATE_PUBLIC_KEY` as a repository variable and
+`K7S_GPUI_UPDATE_PRIVATE_KEY` and `K7S_GPUI_UPDATE_PRIVATE_KEY_PASSWORD` as
+secrets. The workflow produces the packages and `gpui-latest.json` for the
+tagged release. Upload the signed packages and the manifest to that release
+together. [Native GPUI workflow](.github/workflows/gpui.yml)
+
+Build with `--features snapshot` and package that build to run the native
+smoke test. The harness creates and removes its own namespace, checks the
+initial and updated ConfigMap in the app, and saves a report and screenshot.
+On Linux, run it under `xvfb-run` if an X server is unavailable.
+
+```bash
+node dev/gpui/e2e.mjs --app /path/to/k7s-gpui.AppImage \
+  --kubeconfig /path/to/fixture-config --context kind-k7s-dev
+./dev/gpui/verify-updater.sh       # macOS, with Cargo Packager installed
+```
+
 ## Project layout
 
 ```
@@ -224,23 +261,26 @@ src/                    # React frontend
   providers/            #   DataProvider interface + Mock/Tauri implementations
   components/           #   sidebar · topbar · table · detail · statusbar
   store.ts · lib/       #   Zustand store, formatters, kind metadata, tone→color
-src-tauri/              # Rust backend
-  src/kube/             #   client · manager · watchers · mappers · logs · metrics
-  src/commands.rs       #   Tauri commands (connect, get_yaml, start_log_stream, …)
+src-tauri/              # Tauri commands, app preferences and native integration
+crates/k7s-core/        # Kubernetes client manager, watchers, mapping and streams
+crates/k7s-gpui/        # native GPUI front end in development
 dev/cluster/            # kind config + fixture manifests + up/down scripts
 docs/                   # logging.md (where logs live, debugging) · verification.md (QA checklists)
 ```
 
 ## Architecture at a glance
 
-The Rust backend holds one active `kube::Client` and a registry of connection-scoped
-tasks: one `watcher`/reflector per kind (emitting debounced row snapshots), a
-metrics + status poller, and per-pod log streams. All are aborted on disconnect or
-context switch. The frontend subscribes to Tauri events (`resource-update`,
-`pod-metrics`, `cluster-status`, `watch-status`, `log-line:{id}`) and invokes
-commands for one-shot operations. Status/coloring semantics live in the backend
-(each cell carries a `tone`); the frontend maps tone → a design token. See
-[`plan.md`](plan.md) for the full picture.
+The shared Rust `ClientManager` keeps a Kubernetes client, retained rows and
+background tasks per cluster context (`cid`). Switching the active cluster
+shows its retained state immediately. Disconnecting a cluster stops that
+cluster's watchers, pollers, log and shell streams, and port-forwards.
+
+Resource events carry periodic snapshots and row deltas keyed by UID. Cluster
+events carry the `cid`, while log and shell streams use session IDs. Tauri
+commands handle one-shot operations and its event sink forwards live updates to
+React. The GPUI app uses the same backend and consumes its events directly.
+Backend DTOs carry status tones that each front end maps to design tokens.
+[`ClientManager`](crates/k7s-core/src/kube/manager.rs)
 
 ## Verification against a real cluster
 

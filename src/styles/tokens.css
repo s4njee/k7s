@@ -43,10 +43,10 @@
   --text-primary: #ececf1; /* names, active labels, headings */
   --text-body: #d2d2d8; /* default body text, inputs, yaml values */
   --text-secondary: #a4a4ae; /* metrics, secondary values, log messages */
-  --text-muted: #70707a; /* namespace/age cells, muted metadata */
-  --text-faint: #57575f; /* section headers, faint labels, empty state */
-  --text-linenum: #34343c; /* yaml line numbers (also badge bg) */
-  --text-log-ts: #4c4c55; /* log timestamp column */
+  --text-muted: #9898a3; /* namespace/age cells, muted metadata */
+  --text-faint: #8a8a97; /* section headers, faint labels, empty state */
+  --text-linenum: #8a8a97; /* yaml line numbers */
+  --text-log-ts: #838393; /* log timestamp column */
   --text-nav-inactive: #8e8e98; /* inactive nav item label */
 
   /* ---- Accent (blue): active indicators + primary actions ONLY ---- */
@@ -140,11 +140,11 @@
   /* ---- Text ---- */
   --text-primary: #15151a;
   --text-body: #2b2b33;
-  --text-secondary: #55555f;
-  --text-muted: #71717b;
-  --text-faint: #8b8b95;
-  --text-linenum: #b4b4bd;
-  --text-log-ts: #9696a0;
+  --text-secondary: #4b4b55;
+  --text-muted: #575762;
+  --text-faint: #61616c;
+  --text-linenum: #61616c;
+  --text-log-ts: #61616c;
   --text-nav-inactive: #5b5b65;
 
   /* ---- Accent ---- */
@@ -154,7 +154,7 @@
   --focus-ring: #0b62c4;
 
   /* ---- Semantic status colors ---- */
-  --status-ok: #2e7d32;
+  --status-ok: #246d2a;
   --status-warn: #8a5a00;
   --status-err: #c0243c;
   --status-warn-msg: #6f4a0a;
@@ -219,10 +219,10 @@
   --text-primary: #f2f2f6;
   --text-body: #e0e0e6;
   --text-secondary: #b0b0ba;
-  --text-muted: #8e8e98;
-  --text-faint: #6a6a74;
-  --text-linenum: #4a4a54;
-  --text-log-ts: #5c5c66;
+  --text-muted: #9898a3;
+  --text-faint: #8a8a97;
+  --text-linenum: #8a8a97;
+  --text-log-ts: #838393;
   --text-nav-inactive: #9a9aa4;
 
   --accent: #4d9fff;

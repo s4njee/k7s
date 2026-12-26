@@ -339,7 +339,7 @@ describe("seedNodeSamples (B38: Prometheus backfill)", () => {
     filesystems: [],
   });
 
-  beforeEach(() => useStore.setState({ nodeSamples: {} }));
+  beforeEach(() => useStore.setState({ nodeSamples: {}, nodeSamplesByCid: {} }));
 
   it("seeds an empty series with history, oldest first", () => {
     useStore.getState().seedNodeSamples("test", "freya", [sample(1000), sample(2000)]);
@@ -363,9 +363,16 @@ describe("seedNodeSamples (B38: Prometheus backfill)", () => {
   });
 
   it("is a no-op when there's no history — the common no-Prometheus case", () => {
-    useStore.setState({ nodeSamples: { freya: [sample(1000)] } });
+    useStore.getState().addNodeSample("test", "freya", sample(1000));
     useStore.getState().seedNodeSamples("test", "freya", []);
     expect(useStore.getState().nodeSamples.freya.map((s) => s.ts)).toEqual([1000]);
+  });
+
+  it("clears the former source's history when switching to an empty source", () => {
+    useStore.getState().addNodeSample("test", "freya", sample(3000));
+    useStore.getState().seedNodeSamples("test", "freya", [sample(1000)]);
+    useStore.getState().seedNodeSamples("test", "freya", []);
+    expect(useStore.getState().nodeSamples.freya.map((s) => s.ts)).toEqual([3000]);
   });
 
   it("caps the merged series so a long backfill can't grow it without bound", () => {

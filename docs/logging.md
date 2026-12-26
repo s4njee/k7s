@@ -1,7 +1,7 @@
 # Logging & diagnostics
 
 How k7s logs, where the logs live, how to read them, and how the "Export
-diagnostics" bundle and opt-in crash reporting fit in. Built in [B73](../../backlog-v6.md);
+diagnostics" bundle and opt-in crash reporting fit in. Built in [B73](legacy/backlog-v6.md);
 the changelog entry is in [CHANGELOG.md](../CHANGELOG.md).
 
 The short version: **everything the app logs lands in a rotating text file in the
@@ -78,15 +78,15 @@ or the ErrorBoundary screen. It opens a native save dialog, then the backend
 | Entry | Contents |
 |---|---|
 | `k7s.log` | the last 2 MB of the newest log file |
-| `versions.json` | app version, OS, arch, connected context/cluster **names**, current log level |
-| `settings.json` | persisted prefs with **paths and context names redacted** |
+| `versions.json` | app version, OS, architecture and current log level |
+| `settings.json` | diagnostic preferences such as polling intervals, appearance and crash-reporting consent |
+| `watcher-health.json` | API reachability and version, plus the viewed cluster's per-kind watcher state, retry counts, last successful updates and typed error codes |
 | `boundary.txt` | the last ErrorBoundary trace, when there was one |
 
-Everything is run through `diagnostics::redact` before writing: **server URLs,
-`Bearer` tokens, long base64 blobs (cert data), and your home path** are
-replaced with `<redacted>`. The bundle is deliberately shareable — it never
-contains kubeconfig contents, tokens, secret values or server URLs. The
-verification steps are in [`verification.md`](verification.md).
+Structured entries are built from allowlisted fields. Log and trace text is
+scrubbed for URLs, credential fields, base64 blobs, home and kubeconfig paths,
+and recognizable Secret and kubeconfig documents. The leak scan and test
+procedure are in [`verification.md`](verification.md).
 
 ### Opt-in crash reporting
 

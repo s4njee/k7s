@@ -16,6 +16,18 @@ import { asTheme, type Theme } from "./theme";
 export type LogLevel = "error" | "warn" | "info" | "debug" | "trace";
 export const LOG_LEVELS: LogLevel[] = ["error", "warn", "info", "debug", "trace"];
 
+export interface MetricsPreferences {
+  source: string | null;
+  showPods: boolean;
+  showNodes: boolean;
+}
+
+export const DEFAULT_METRICS_PREFERENCES: MetricsPreferences = { source: null, showPods: true, showNodes: true };
+
+export function showKindMetrics(kind: string, preferences: MetricsPreferences): boolean {
+  return kind === "pods" ? preferences.showPods : kind === "nodes" ? preferences.showNodes : true;
+}
+
 /** Coerce any value into a known LogLevel, else the default. */
 export function asLogLevel(value: unknown): LogLevel {
   return LOG_LEVELS.includes(value as LogLevel) ? (value as LogLevel) : DEFAULT_SETTINGS.logLevel;

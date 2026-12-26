@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let mgr = Arc::new(ClientManager::new(tauri::test::mock_app().handle().clone()));
+    let mgr = Arc::new(ClientManager::new(k7s_core::Events::noop()));
     let cids: Vec<String> = contexts.iter().take(2).map(|c| c.name.clone()).collect();
 
     // Connect both side-by-side — no teardown of one when the other connects.

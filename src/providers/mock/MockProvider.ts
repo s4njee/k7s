@@ -435,6 +435,10 @@ export class MockProvider implements DataProvider {
     return () => {};
   }
 
+  onProblemNotificationOpen(): Unsub {
+    return () => {};
+  }
+
   onCustomKinds(cb: (cid: string, kinds: CustomKind[]) => void): Unsub {
     this.customKindCbs.add(cb);
     queueMicrotask(() => cb(this.currentContext ?? "", MOCK_CUSTOM_KINDS));
@@ -443,9 +447,9 @@ export class MockProvider implements DataProvider {
     };
   }
 
-  async watchCustomKind(id: string): Promise<void> {
+  async watchCustomKind(id: string, cid = this.currentContext ?? ""): Promise<void> {
     const rows = buildCustomRows(id);
-    for (const cb of this.resourceCbs) cb(this.currentContext ?? "", id, { rows });
+    for (const cb of this.resourceCbs) cb(cid, id, { rows });
   }
 
   async unwatchCustomKind(_id: string): Promise<void> {
@@ -742,7 +746,11 @@ export class MockProvider implements DataProvider {
     onLines: (lines: LogLine[]) => void,
     _onClosed: (reason: string) => void,
   ): Promise<LogHandle> {
-    const pods = workloadPods(ref.name);
+    const pods = ref.kind === "applications"
+      ? buildKindRows("pods", this.currentContext ?? undefined)
+        .filter((p) => p.namespace === ref.namespace && p.labels?.["app.kubernetes.io/instance"] === ref.name)
+        .map((p) => p.name)
+      : workloadPods(ref.name);
     // Seed a little history per pod, then tick a line from each.
     onLines(pods.flatMap((pod) => seedLogLines(pod, 6).map((l) => ({ ...l, pod }))));
     const timer = setInterval(() => {
@@ -837,11 +845,11 @@ export class MockProvider implements DataProvider {
   // ---- port-forwarding (demo: fake local ports) ----
   private forwards: ForwardInfo[] = [];
 
-  async startPortForward(ref: ResourceRef, remotePort: number, localPort?: number): Promise<ForwardInfo> {
+  async startPortForward(ref: ResourceRef, remotePort: number, localPort?: number, cid = this.currentContext ?? ""): Promise<ForwardInfo> {
     const isService = ref.kind === "services";
     const fwd: ForwardInfo = {
       id: `pf-${ref.name}-${remotePort}-${this.forwards.length}`,
-      cid: this.currentContext ?? "",
+      cid,
       namespace: ref.namespace ?? "",
       // A Service forward resolves to a backing pod; the mock fakes one so the
       // strip shows the same "service (via pod)" shape as the real thing (B16).
@@ -854,17 +862,18 @@ export class MockProvider implements DataProvider {
       localPort: localPort ?? 20000 + Math.floor(Math.random() * 10000),
     };
     this.forwards.push(fwd);
-    this.emitForwards();
+    this.emitForwards(cid);
     return fwd;
   }
 
   async stopPortForward(id: string): Promise<void> {
+    const forward = this.forwards.find((f) => f.id === id);
     this.forwards = this.forwards.filter((f) => f.id !== id);
-    this.emitForwards();
+    if (forward) this.emitForwards(forward.cid);
   }
 
-  async listPortForwards(): Promise<ForwardInfo[]> {
-    return this.forwards;
+  async listPortForwards(cid = this.currentContext ?? ""): Promise<ForwardInfo[]> {
+    return this.forwards.filter((f) => f.cid === cid);
   }
 
   onForwards(cb: (cid: string, forwards: ForwardInfo[]) => void): Unsub {
@@ -875,7 +884,8 @@ export class MockProvider implements DataProvider {
   }
 
   /** Push the current forwards, mirroring the backend's forwards-update event. */
-  private emitForwards(): void {
-    for (const cb of this.forwardCbs) cb(this.currentContext ?? "", [...this.forwards]);
+  private emitForwards(cid: string): void {
+    const forwards = this.forwards.filter((forward) => forward.cid === cid);
+    for (const cb of this.forwardCbs) cb(cid, forwards);
   }
 }

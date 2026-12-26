@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import keymap from "../lib/keymap.json";
 import { isTypingTarget } from "../lib/dom";
 import type { Row } from "../providers/types";
 
@@ -43,30 +44,30 @@ export function useTableKeys(
       const n = rowsRef.current.length;
       const h = hlRef.current;
       switch (e.key) {
-        case "ArrowDown":
-        case "j":
+        case keymap.down.keys[1]:
+        case keymap.down.keys[0]:
           e.preventDefault();
           if (n) setHighlight(Math.min(n - 1, h + 1));
           break;
-        case "ArrowUp":
-        case "k":
+        case keymap.up.keys[1]:
+        case keymap.up.keys[0]:
           e.preventDefault();
           if (n) setHighlight(Math.max(0, (h < 0 ? 0 : h) - 1));
           break;
-        case "Enter":
+        case keymap.inspect.keys[0]:
           if (h >= 0 && h < n) onEnterRef.current(rowsRef.current[h]);
           break;
-        case "G":
+        case keymap.last.keys[0]:
           if (n) setHighlight(n - 1);
           break;
-        case "g": {
+        case keymap.first.keys[0]: {
           // Double-press within 400ms jumps to the top.
           const now = Date.now();
           if (now - lastG.current < 400 && n) setHighlight(0);
           lastG.current = now;
           break;
         }
-        case "/":
+        case keymap.filter.keys[0]:
           e.preventDefault();
           focusRef.current();
           break;

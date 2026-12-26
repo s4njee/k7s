@@ -164,6 +164,7 @@ jobs:
           kubectl config set-context k7s-dev-alt --cluster kind-k7s-dev --user kind-k7s-dev
 
       - name: Run every applicable live harness
+        shell: bash
         run: |
           node dev/run-harnesses.mjs \
             --fixtures kind,helm,metrics,multi \
@@ -233,6 +234,15 @@ jobs:
 
       - name: Rust tests
         run: cargo test
+        working-directory: src-tauri
+
+      # The Kubernetes backend is its own crate (shared with the GPUI front
+      # end), so `cargo test` in src-tauri no longer runs its tests. Same
+      # target dir, so the rust-cache above covers it.
+      - name: Core clippy and tests
+        run: |
+          cargo clippy --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
+          cargo test --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
         working-directory: src-tauri
 
       # ---- build ----
@@ -413,6 +423,13 @@ jobs:
       - name: Rust test compilation (Windows)
         if: matrix.os == 'windows-latest'
         run: cargo test --no-run
+        working-directory: src-tauri
+
+      # k7s-core has no WebView, so its tests run on both OSes.
+      - name: Core clippy and tests
+        run: |
+          cargo clippy --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
+          cargo test --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
         working-directory: src-tauri
 
       # ---- build ----

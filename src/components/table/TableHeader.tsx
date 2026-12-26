@@ -32,6 +32,7 @@ export function TableHeader({
   onResize,
   onReorder,
 }: TableHeaderProps) {
+  const dragName = useRef<string | null>(null);
   const widthFor = (name: string): string =>
     widths?.[name] != null ? `${widths[name]}%` : columnWidth(name);
 
@@ -54,6 +55,7 @@ export function TableHeader({
               toggleSort={toggleSort}
               onResize={onResize}
               onReorder={onReorder}
+              dragName={dragName}
             />
           ))}
         </tr>
@@ -71,6 +73,7 @@ function HeaderCell({
   toggleSort,
   onResize,
   onReorder,
+  dragName,
 }: {
   refMeta: ColumnRef;
   index: number;
@@ -79,10 +82,10 @@ function HeaderCell({
   toggleSort: (col: number) => void;
   onResize?: (name: string, width: number) => void;
   onReorder?: (from: string, to: string) => void;
+  dragName: React.RefObject<string | null>;
 }) {
-  const isBase = refMeta.baseIndex !== null;
+  const canReorder = refMeta.baseIndex !== null && refMeta.name !== "CLUSTER" && onReorder != null;
   const [dragging, setDragging] = useState(false);
-  const dragName = useRef<string | null>(null);
 
   // ---- resize (B87): drag the right-edge handle to set a percentage width ----
   const resizeState = useRef<{ startX: number; tablePx: number; colPx: number; name: string } | null>(null);
@@ -111,14 +114,13 @@ function HeaderCell({
     onResize(st.name, newPct);
   };
 
-  const onResizeEnd = (e: React.PointerEvent) => {
+  const onResizeEnd = () => {
     resizeState.current = null;
-    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
   };
 
   // ---- drag reorder (v5 B67): HTML5 DnD over the header cells ----
   const onDragStart = (e: React.DragEvent) => {
-    if (!isBase || !onReorder) {
+    if (!canReorder) {
       e.preventDefault();
       return;
     }
@@ -132,7 +134,7 @@ function HeaderCell({
     const from = dragName.current;
     setDragging(false);
     dragName.current = null;
-    if (from && from !== refMeta.name && onReorder) onReorder(from, refMeta.name);
+    if (canReorder && from && from !== refMeta.name) onReorder?.(from, refMeta.name);
   };
 
   return (
@@ -140,11 +142,11 @@ function HeaderCell({
       scope="col"
       className={`${styles.th} ${dragging ? styles.thDragging : ""}`}
       aria-sort={sortCol === index ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
-      onDragOver={(e) => isBase && e.preventDefault()}
-      onDrop={onDrop}
+      onDragOver={canReorder ? (e) => { if (dragName.current) e.preventDefault(); } : undefined}
+      onDrop={canReorder ? onDrop : undefined}
     >
       <div className={styles.thInner}>
-        {isBase && onReorder && (
+        {canReorder && (
           <span
             className={styles.thGrip}
             title="drag to reorder"
@@ -172,11 +174,13 @@ function HeaderCell({
         <span
           className={styles.thResize}
           title="resize column"
+          aria-label={`Resize ${refMeta.name}`}
           role="separator"
           aria-orientation="vertical"
           onPointerDown={onResizeStart}
           onPointerMove={onResizeMove}
           onPointerUp={onResizeEnd}
+          onLostPointerCapture={onResizeEnd}
         />
       )}
     </th>

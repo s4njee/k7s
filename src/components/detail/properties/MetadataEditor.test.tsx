@@ -58,7 +58,7 @@ describe("MetadataEditor (B88)", () => {
     expect(screen.getByText("billing")).toBeInTheDocument();
   });
 
-  it("warns when the object is Helm-managed", async () => {
+  it("blocks metadata edits when the object is Helm-managed", async () => {
     await selectPod();
     const s = useStore.getState();
     const row = s.selectedRow!;
@@ -68,5 +68,8 @@ describe("MetadataEditor (B88)", () => {
     });
     render(<MetadataEditor onChanged={() => {}} />);
     expect(screen.getByText(/managed by Helm/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "edit app" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "remove app" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /add label/ })).toBeDisabled();
   });
 });

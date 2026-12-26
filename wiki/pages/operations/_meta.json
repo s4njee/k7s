@@ -1,5 +1,6 @@
 {
   "diagnostics": "Logging & Diagnostics",
-  "security-and-privacy": "Security & Zero-Telemetry",
+  "security-and-privacy": "Security and Privacy",
+  "permissions": "Kubernetes Permissions",
   "updates-and-releases": "Auto-Updates & Release Pipeline"
 }

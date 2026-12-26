@@ -66,7 +66,7 @@ export function ForwardManager() {
 
   const refresh = async () => {
     if (!cid) return;
-    setPortForwards(cid, await getProvider().listPortForwards());
+    setPortForwards(cid, await getProvider().listPortForwards(cid));
   };
 
   const q = query.trim().toLowerCase();
@@ -87,6 +87,7 @@ export function ForwardManager() {
         { kind: p.kind, namespace: p.namespace, name: p.target },
         p.remotePort,
         p.localPort,
+        cid,
       );
       await refresh();
     } catch (e) {
@@ -116,6 +117,7 @@ export function ForwardManager() {
         { kind: f.service ? "services" : "pods", namespace: f.namespace, name: f.service ?? f.pod },
         f.servicePort ?? f.remotePort,
         port,
+        f.cid,
       );
       await refresh();
       setEditPort(null);

@@ -6,6 +6,7 @@
 
 import { create } from "zustand";
 import { DEFAULT_SETTINGS } from "./lib/settings";
+import { EMPTY_EXTENSION_CATALOG } from "./lib/extensions";
 import type { KindId, Row } from "./providers/types";
 import type { AppState, Cid, ConnectionState, DetailTab, OpenMenu, RowMap } from "./store/types";
 import { createNavigationSlice } from "./store/navigationSlice";
@@ -34,6 +35,7 @@ export function rowsFor(rows: RowMap, kind: KindId): Row[] {
 }
 
 export const useStore = create<AppState>()((...a) => ({
+  extensions: EMPTY_EXTENSION_CATALOG,
   ...createNavigationSlice(...a),
   ...createConnectionSlice(...a),
   ...createDataSlice(...a),

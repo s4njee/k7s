@@ -6,9 +6,8 @@
  *
  * The diff is against the previous snapshot, so a pod that stays in err tone
  * notifies once, not every poll tick; the cooldown means a problem that
- * recovers and recurs within it stays quiet. Clicking the notification focuses
- * the window, which is caught here: the just-announced problem becomes the
- * navigation target the next time the window regains focus.
+ * recovers and recurs within it stays quiet. The native activation event opens
+ * the resource attached to the clicked notification.
  */
 
 import { useEffect } from "react";
@@ -21,6 +20,14 @@ import type { Row } from "../providers/types";
 /** One notification per object per this window, however it recurs. */
 export const NOTIFY_COOLDOWN = 10 * 60 * 1000;
 
+function notificationTarget(problem: Row): string {
+  const ref = problem.involved;
+  if (!ref) return problem.uid;
+  const group = ref.apiVersion?.includes("/") ? ref.apiVersion.split("/")[0] : "";
+  const kind = navIdForKind(ref.kind, ref.apiVersion, []) ?? `${group}/${ref.kind}`;
+  return JSON.stringify([kind, ref.namespace ?? "", ref.name]);
+}
+
 /**
  * The problems worth notifying now: ones that weren't in the previous snapshot
  * (a fresh transition into a problem state) and aren't within their cooldown.
@@ -29,79 +36,81 @@ export const NOTIFY_COOLDOWN = 10 * 60 * 1000;
 export function dueProblems(
   problems: Row[],
   prev: Set<string>,
-  lastNotified: Map<string, number>,
+  lastHandled: Map<string, number>,
   now: number,
   cooldown: number,
 ): Row[] {
+  const seen = new Set<string>();
   return problems.filter((p) => {
-    if (prev.has(p.uid)) return false; // already a problem; not a transition
-    return now - (lastNotified.get(p.uid) ?? 0) >= cooldown;
+    const key = notificationTarget(p);
+    if (prev.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    const last = lastHandled.get(key);
+    return last === undefined || now - last >= cooldown;
   });
+}
+
+interface ProblemTracker {
+  previous: Set<string> | null;
+  lastHandled: Map<string, number>;
+}
+
+export function trackProblemTransitions(
+  problems: Row[],
+  tracker: ProblemTracker,
+  now: number,
+  focused: boolean,
+): Row[] {
+  const due = tracker.previous
+    ? dueProblems(problems, tracker.previous, tracker.lastHandled, now, NOTIFY_COOLDOWN)
+    : [];
+  tracker.previous = new Set(problems.map(notificationTarget));
+  for (const [target, at] of tracker.lastHandled) {
+    if (now - at > NOTIFY_COOLDOWN * 2) tracker.lastHandled.delete(target);
+  }
+  // A failure already seen while focused gets the same cooldown. Otherwise a
+  // brief recovery during the next restart can turn it into a new background alert.
+  for (const problem of due) tracker.lastHandled.set(notificationTarget(problem), now);
+  return focused ? [] : due;
 }
 
 export function useProblemNotifications(): void {
   const enabled = useStore((s) => s.settings.notifications);
 
+  useEffect(() => getProvider().onProblemNotificationOpen((cid, target) => {
+    const store = useStore.getState();
+    if (store.connections[cid]?.phase !== "connected") return;
+    if (cid !== store.activeCid) store.setActiveCid(cid);
+    useStore.getState().navigateTo(target);
+  }), []);
+
   useEffect(() => {
     if (!enabled) return;
-    let prev = new Set<string>();
-    const lastNotified = new Map<string, number>();
-    // The problem a notification was just shown for; a click that focuses the
-    // window (or the user coming back to look) jumps to it.
-    let pending: { kind: string; namespace?: string; name: string } | null = null;
+    const clusters = new Map<string, ProblemTracker>();
 
     const notify = () => {
       const s = useStore.getState();
+      const cid = s.activeCid;
+      if (!cid || s.connection.phase !== "connected") return;
       const problems = deriveProblems(s.rows);
-      const now = Date.now();
-      const due = dueProblems(problems, prev, lastNotified, now, NOTIFY_COOLDOWN);
-      // Never notify while the window is focused, but still advance the snapshot
-      // so an unchanged problem is not reported again after blur.
-      if (typeof document === "undefined" || !document.hasFocus()) {
-        for (const p of due) {
-          const inv = p.involved;
-          if (!inv) continue;
-          const kind = navIdForKind(inv.kind, inv.apiVersion, s.customKinds);
-          if (!kind) continue;
-          lastNotified.set(p.uid, now);
-          pending = { kind, namespace: inv.namespace, name: inv.name };
-          const reason = p.cells[3]?.text ?? p.cells[0]?.text ?? "problem";
-          const cid = s.activeCid ?? "";
-          void getProvider().notifyProblem(cid, { kind, namespace: inv.namespace, name: inv.name }, `[${cid}] ${reason}`);
-        }
-      }
-      // Drop cooldown entries old enough to be forgotten, so the map can't grow
-      // without bound on a long-running session.
-      for (const [uid, at] of lastNotified) {
-        if (now - at > NOTIFY_COOLDOWN * 2) lastNotified.delete(uid);
-      }
-      prev = new Set(problems.map((p) => p.uid));
-    };
-
-    // A notification click focuses the window; that focus change is our signal
-    // to jump to the just-announced problem. Demo mode (no Tauri window) can't
-    // be focused natively, so this is guarded and silently no-ops there.
-    let offFocus: (() => void) | undefined;
-    const setupFocus = async () => {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        offFocus = await getCurrentWindow().onFocusChanged(({ payload }) => {
-          if (payload && pending) {
-            useStore.getState().navigateTo(pending);
-            pending = null;
-          }
-        });
-      } catch {
-        /* demo mode: no native window to watch */
+      const tracker = clusters.get(cid) ?? { previous: null, lastHandled: new Map() };
+      clusters.set(cid, tracker);
+      const due = trackProblemTransitions(problems, tracker, Date.now(), typeof document !== "undefined" && document.hasFocus());
+      for (const p of due) {
+        const inv = p.involved;
+        if (!inv) continue;
+        const kind = navIdForKind(inv.kind, inv.apiVersion, s.customKinds);
+        if (!kind) continue;
+        const reason = p.cells[3]?.text ?? p.cells[0]?.text ?? "problem";
+        void getProvider().notifyProblem(cid, { kind, namespace: inv.namespace, name: inv.name }, `[${cid}] ${reason}`);
       }
     };
-    void setupFocus();
 
-    const unsub = useStore.subscribe(notify);
+    const unsub = useStore.subscribe((state, previous) => {
+      if (state.rows !== previous.rows || state.activeCid !== previous.activeCid
+        || state.connection.phase !== previous.connection.phase) notify();
+    });
     notify();
-    return () => {
-      unsub();
-      offFocus?.();
-    };
+    return unsub;
   }, [enabled]);
 }

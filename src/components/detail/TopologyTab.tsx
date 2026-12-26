@@ -6,7 +6,7 @@
  * it. Colours come from the live design tokens, so both themes render correctly.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./TopologyTab.module.css";
 import { useStore } from "../../store";
 import { getProvider } from "../../providers";
@@ -15,21 +15,33 @@ import { layoutGraph, graphSize, type LayoutNode } from "../../lib/topology";
 import { plotColors } from "../../lib/theme";
 import type { Topology, TopologyEdge } from "../../providers/types";
 import { errDisplay } from "../../lib/errors";
+import { applicationTopology, deriveApplications } from "../../lib/applications";
 
 const FONT = "10px 'JetBrains Mono', ui-monospace, monospace";
 
 export function TopologyTab() {
   const row = useStore((s) => s.selectedRow);
   const kind = useStore((s) => s.nav);
+  const activeCid = useStore((s) => s.activeCid);
+  const inventory = useStore((s) => (kind === "applications" ? s.rows : null));
+  const customKinds = useStore((s) => s.customKinds);
   const navigateTo = useStore((s) => s.navigateTo);
   const theme = useResolvedTheme();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [topo, setTopo] = useState<Topology | null>(null);
   const [error, setError] = useState<string | null>(null);
   const layoutRef = useRef<LayoutNode[]>([]);
+  const appTopology = useMemo(() => {
+    if (!inventory || !row) return null;
+    const app = deriveApplications(inventory, customKinds).find(
+      (entry) => entry.instance === row.name && entry.namespace === row.namespace,
+    );
+    return app ? applicationTopology(app, customKinds) : null;
+  }, [inventory, customKinds, row]);
+  const graph = kind === "applications" ? appTopology : topo;
 
   useEffect(() => {
-    if (!row) return;
+    if (!row || kind === "applications") return;
     let cancelled = false;
     setTopo(null);
     setError(null);
@@ -44,25 +56,26 @@ export function TopologyTab() {
     return () => {
       cancelled = true;
     };
-  }, [row?.uid, row?.namespace, row?.name, kind]);
+  }, [row?.uid, row?.namespace, row?.name, kind, activeCid]);
 
   // Lay out and draw whenever the graph or the theme changes.
   useEffect(() => {
-    if (!topo) return;
-    const layout = layoutGraph(topo.nodes, topo.edges);
+    if (!graph) return;
+    const layout = layoutGraph(graph.nodes, graph.edges);
     layoutRef.current = layout;
     const size = graphSize(layout);
     const canvas = canvasRef.current;
     if (!canvas) return;
-    drawGraph(canvas, layout, topo.edges, size.width, size.height, topo.nodes[0]?.id);
-  }, [topo, theme]);
+    drawGraph(canvas, layout, graph.edges, size.width, size.height, graph.nodes[0]?.id);
+  }, [graph, theme]);
 
   if (!row) return null;
-  if (error) return <div className={styles.state}>{error}</div>;
-  if (!topo) return <div className={styles.state}>loading topology…</div>;
+  if (error && kind !== "applications") return <div className={styles.state}>{error}</div>;
+  if (!graph) return <div className={styles.state}>{kind === "applications" ? "no retained application resources" : "loading topology…"}</div>;
 
   return (
     <div className={styles.wrap}>
+      {!!graph.omitted && <div className={styles.state}>{graph.omitted} more resources in the inventory</div>}
       <canvas
         ref={canvasRef}
         className={styles.canvas}
@@ -74,7 +87,9 @@ export function TopologyTab() {
           const y = e.clientY - rect.top;
           for (const n of layoutRef.current) {
             if (x >= n.x && x <= n.x + n.w && y >= n.y && y <= n.y + n.h) {
-              navigateTo({ kind: n.nav, namespace: n.namespace || undefined, name: n.name });
+              if (n.nav !== "applications") {
+                navigateTo({ kind: n.nav, namespace: n.namespace || undefined, name: n.name });
+              }
               return;
             }
           }
@@ -83,14 +98,14 @@ export function TopologyTab() {
       {/* B84: the graph is canvas; give assistive tech the same data as text —
           every node, then every edge as an "owns"/"references" sentence. */}
       <ul className="visuallyHidden" aria-label="topology graph">
-        {topo.nodes.map((n) => (
+        {graph.nodes.map((n) => (
           <li key={n.id}>
             {`${n.kind} ${n.namespace ? `${n.namespace}/` : ""}${n.name}`}
           </li>
         ))}
-        {topo.edges.map((e, i) => {
-          const from = topo.nodes.find((n) => n.id === e.from);
-          const to = topo.nodes.find((n) => n.id === e.to);
+        {graph.edges.map((e, i) => {
+          const from = graph.nodes.find((n) => n.id === e.from);
+          const to = graph.nodes.find((n) => n.id === e.to);
           return (
             <li key={i}>
               {`${from?.kind ?? e.from} ${from?.name ?? ""} ${

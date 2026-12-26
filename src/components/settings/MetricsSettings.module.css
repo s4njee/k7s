@@ -1,0 +1,85 @@
+.settings {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.fields, .review {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.review {
+  border: 0;
+  border-top: 1px solid var(--border-default);
+  padding: 8px 0 0;
+}
+
+.fields legend {
+  padding: 0 5px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.labeled {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fields input:not([type="checkbox"]), .fields select, .fields button {
+  padding: 5px 8px;
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.fields input[type="number"] {
+  width: 72px;
+}
+
+.fields button {
+  cursor: pointer;
+}
+
+.fields button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.fields p {
+  margin: 0;
+}
+
+.fields pre {
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--font-mono);
+}
+
+.objects {
+  padding-left: 15px;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  color: var(--text-muted);
+}
+
+.error {
+  color: var(--status-err);
+}

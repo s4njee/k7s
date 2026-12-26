@@ -13,7 +13,6 @@ export function defaultDetailState(): DetailState {
     activeTab: "logs",
     logSearch: "",
     containerIndex: 0,
-    showTimestamps: true,
     following: true,
     logBuffer: [],
     logPrevious: false,
@@ -25,6 +24,7 @@ export function defaultDetailState(): DetailState {
 
 export const initialDetailState: DetailSliceState = {
   ...defaultDetailState(),
+  showTimestamps: true,
   detailByCid: {},
 };
 

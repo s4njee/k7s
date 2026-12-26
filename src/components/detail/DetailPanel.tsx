@@ -15,7 +15,9 @@ import { useStore } from "../../store";
 import { useNow } from "../../hooks/useNow";
 import { formatAge } from "../../lib/format";
 import { toneColor } from "../../lib/tone";
-import { DETAIL_TABS, hasLogs, kindMeta, KINDS_WITH_PROPERTIES, tabsFor } from "../../lib/kinds";
+import { hasLogs, kindMeta } from "../../lib/kinds";
+import { detailTabs } from "../../lib/extensions";
+import keymap from "../../lib/keymap.json";
 import { drainErrors, drainSummary, drainTone, pdbBlocked } from "../../lib/drain";
 import { LogsTab } from "./LogsTab";
 import { PodSparklines } from "./PodSparklines";
@@ -31,13 +33,18 @@ import { EventsTab } from "./EventsTab";
 import { ActionsMenu } from "./ActionsMenu";
 import { EMPTY_BOOKMARKS } from "../../lib/bookmarks";
 import type { DrainProgress } from "../../providers/types";
+import { DEFAULT_METRICS_PREFERENCES, showKindMetrics } from "../../lib/settings";
+import { ExtensionPane } from "./ExtensionPane";
+import { resourceKey, useGitOps } from "../../hooks/useGitOps";
 
 export function DetailPanel() {
   const row = useStore((s) => s.selectedRow);
   const nav = useStore((s) => s.nav);
-  const activeTab = useStore((s) => s.activeTab);
+  const requestedTab = useStore((s) => s.activeTab);
   const setActiveTab = useStore((s) => s.setActiveTab);
   const closeDetail = useStore((s) => s.closeDetail);
+  const navigateTo = useStore((s) => s.navigateTo);
+  const gitOps = useGitOps(nav);
   const customKinds = useStore((s) => s.customKinds);
   const drains = useStore((s) => s.drains);
   const now = useNow();
@@ -47,12 +54,15 @@ export function DetailPanel() {
 
   // The current context's bookmarks, for the ☆ toggle (B56).
   const context = useStore((s) => s.activeCid ?? "");
+  const metrics = useStore((s) => s.metricsPreferencesByCid[context] ?? DEFAULT_METRICS_PREFERENCES);
+  const catalog = useStore((s) => s.extensions);
   const cluster = useStore((s) => s.connection.clusterName ?? s.activeCid ?? "");
   const bookmarks = useStore((s) => s.bookmarksByContext[context] ?? EMPTY_BOOKMARKS);
   const toggleBookmark = useStore((s) => s.toggleBookmark);
 
   // Panel is closed when nothing is selected.
   if (!row) return null;
+  const manager = gitOps.get(resourceKey(row.name, row.namespace));
 
   // Drain progress for this node, if one has run this session (B20).
   const drain = nav === "nodes" ? drains[row.name] : undefined;
@@ -61,10 +71,14 @@ export function DetailPanel() {
   const isPod = !!meta;
   // Which tabs this kind gets — shared with the `[`/`]` cycle keys, so the strip
   // and the keyboard can't disagree about what exists (see lib/kinds.ts).
-  const tabIds = tabsFor(nav, isPod);
+  const showMetrics = showKindMetrics(nav, metrics);
+  const tabs = detailTabs(catalog, nav, isPod, showMetrics);
+  const tabIds = tabs.map((tab) => tab.id);
+  const activeTab = tabIds.includes(requestedTab) ? requestedTab : tabIds[0];
+  const chosen = tabs.find((tab) => tab.id === activeTab);
+  const extension = chosen && "extension" in chosen ? chosen.extension : undefined;
   // Logs for a workload (Deployment/STS/DS) is the pod bundle (B31), not a pod.
   const logs = hasLogs(nav, isPod);
-  const tabs = DETAIL_TABS.filter((t) => tabIds.includes(t.id));
   const statusColor = meta ? toneColor(meta.statusTone) : "var(--text-muted)";
   // Custom kinds resolve their label from discovery, so this is a runtime lookup.
   const kindLabel = kindMeta(nav, customKinds)?.label ?? nav;
@@ -83,7 +97,7 @@ export function DetailPanel() {
             {row.name}
           </div>
           {/* B56: bookmark this resource for the sidebar's quick access. */}
-          <button
+          {nav !== "applications" && <button
             type="button"
             className={`${styles.bookmark} ${isBookmarked ? styles.bookmarkOn : ""}`}
             title={isBookmarked ? "remove bookmark" : "bookmark for quick access"}
@@ -93,8 +107,10 @@ export function DetailPanel() {
             }
           >
             {isBookmarked ? "★" : "☆"}
-          </button>
-          <ActionsMenu kind={nav} row={row} onError={setActionError} onDeleted={closeDetail} />
+          </button>}
+          {nav !== "applications" && (
+            <ActionsMenu kind={nav} row={row} onError={setActionError} onDeleted={closeDetail} />
+          )}
           <button
             type="button"
             className={styles.close}
@@ -148,9 +164,20 @@ export function DetailPanel() {
           </div>
         )}
 
+        {manager && (
+          <button
+            type="button"
+            className={styles.gitOpsLink}
+            onClick={() => navigateTo(manager.target)}
+            title={manager.title}
+          >
+            Managed by {manager.title}
+          </button>
+        )}
+
         {/* B44: backfilled CPU/MEM history in the pod header, from Prometheus.
             Renders nothing (and fires no queries) on a cluster without it. */}
-        {isPod && (
+        {isPod && showMetrics && (
           <PodSparklines
             namespace={row.namespace ?? ""}
             name={row.name}
@@ -163,10 +190,10 @@ export function DetailPanel() {
           role="tablist"
           aria-label="detail sections"
           onKeyDown={(e) => {
-            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            if (!keymap.tabArrows.keys.includes(e.key)) return;
             e.preventDefault();
             const idx = tabs.findIndex((t) => t.id === activeTab);
-            const dir = e.key === "ArrowRight" ? 1 : tabs.length - 1;
+            const dir = e.key === keymap.tabArrows.keys[1] ? 1 : tabs.length - 1;
             const next = tabs[(idx + dir) % tabs.length];
             setActiveTab(next.id);
           }}
@@ -191,7 +218,7 @@ export function DetailPanel() {
       <div id="detail-tabpanel" role="tabpanel" className={styles.tabPanel}>
       {activeTab === "logs" && logs && <LogsTab />}
       {/* Mirrors the tab list above: Properties is no longer pod-only (B18). */}
-      {activeTab === "properties" && KINDS_WITH_PROPERTIES.has(nav) && <PropertiesTab />}
+      {activeTab === "properties" && tabIds.includes("properties") && <PropertiesTab />}
       {/* Mounting is what starts the scraper, so this must mirror the tab list. A
           node's Metrics come from its node-exporter; a pod's from metrics.k8s.io. */}
       {activeTab === "metrics" && nav === "nodes" && <MetricsTab />}
@@ -204,6 +231,12 @@ export function DetailPanel() {
       {activeTab === "diff" && <DiffTab />}
       {activeTab === "topology" && <TopologyTab />}
       {activeTab === "events" && <EventsTab />}
+      {extension && context && (
+        <ExtensionPane
+          key={JSON.stringify([context, extension.key, extension.code, extension.readKinds, row.uid, row.namespace, row.name])}
+          tab={extension} cid={context} kind={nav} name={row.name} namespace={row.namespace}
+        />
+      )}
       </div>
     </div>
   );
