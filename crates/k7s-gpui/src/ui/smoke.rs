@@ -75,7 +75,7 @@ async fn run(handle: WindowHandle<Workspace>, cx: &mut AsyncApp, directory: &Pat
     })
     .await?;
     wait_for(handle, cx, "the updated ConfigMap YAML", |workspace, _, _| yaml_contains(workspace, &expected)).await?;
-    capture_configmap(handle, cx, directory, &namespace).await?;
+    capture_configmap(handle, cx, directory).await?;
 
     let mut report = json!({
         "ok": true,
@@ -415,21 +415,31 @@ async fn capture_configmap(
     handle: WindowHandle<Workspace>,
     cx: &mut AsyncApp,
     directory: &Path,
-    namespace: &str,
 ) -> Result<(), String> {
     let path = directory.join("configmap.png");
-    if cfg!(target_os = "linux") {
-        // GPUI's X11 backend displays the window but has no offscreen renderer.
-        // Keep it open until the smoke driver captures its X11 window.
-        handle
+    #[cfg(target_os = "linux")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        // Keep the X11 window open until the smoke driver captures its frame.
+        let window_id = handle
             .update(cx, |_, window, _| {
-                window.set_window_title(&format!("k7s packaged smoke {namespace}"));
+                let handle = HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?;
+                match handle.as_raw() {
+                    RawWindowHandle::Xcb(handle) => Ok(format!("0x{:x}", handle.window.get())),
+                    RawWindowHandle::Xlib(handle) => Ok(format!("0x{:x}", handle.window)),
+                    _ => Err("The Linux packaged smoke test requires an X11 window.".to_owned()),
+                }
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())??;
         cx.background_executor().timer(Duration::from_millis(160)).await;
-        std::fs::write(directory.join("capture-ready"), []).map_err(|error| error.to_string())?;
+        let request = directory.join("capture-ready.tmp");
+        std::fs::write(&request, window_id).map_err(|error| error.to_string())?;
+        std::fs::rename(request, directory.join("capture-ready")).map_err(|error| error.to_string())?;
         wait_for(handle, cx, "the X11 window capture", |_, _, _| path.is_file().then_some(())).await
-    } else {
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
         let image = handle
             .update(cx, |_, window, _| window.render_to_image())
             .map_err(|error| error.to_string())?

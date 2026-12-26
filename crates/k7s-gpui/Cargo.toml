@@ -48,10 +48,11 @@ cargo-packager-updater = "0.2.3"
 image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
 
 [features]
-snapshot = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+snapshot = ["gpui/test-support", "gpui_platform/test-support", "dep:image", "dep:raw-window-handle"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.5", features = ["wayland", "x11"] }
+raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.5", features = ["font-kit"] }

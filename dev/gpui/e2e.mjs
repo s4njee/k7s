@@ -82,6 +82,11 @@ try {
   };
   delete env.K7S_DEMO;
   delete env.K7S_SNAPSHOT;
+  if (process.platform === "linux") {
+    delete env.WAYLAND_DISPLAY;
+    delete env.ZED_HEADLESS;
+    assert(env.DISPLAY, "Run the Linux packaged smoke test under X11 or Xvfb");
+  }
   const log = openSync(logPath, "wx");
   try {
     child = spawn(executable, [], { env, stdio: ["ignore", log, log] });
@@ -96,12 +101,8 @@ try {
   kube("-n", namespace, "patch", "configmap", name, "--type=merge", "-p",
     JSON.stringify({ data: { proof: updated, secondKey: "watcher row changed from one key to two" } }));
   if (process.platform === "linux") {
-    await waitForFile("capture-ready");
-    const title = `^k7s packaged smoke ${namespace}$`;
-    const window = execFileSync("xdotool", ["search", "--onlyvisible", "--name", title], {
-      encoding: "utf8", timeout: 5000,
-    }).trim();
-    assert.match(window, /^\d+$/, "Expected exactly one visible GPUI smoke window");
+    const window = readFileSync(await waitForFile("capture-ready"), "utf8");
+    assert.match(window, /^0x[0-9a-f]+$/, "Expected the GPUI smoke window's X11 ID");
     const capture = join(output, "capture.png");
     execFileSync("import", ["-window", window, capture], { stdio: "inherit", timeout: 10000 });
     renameSync(capture, join(output, "configmap.png"));

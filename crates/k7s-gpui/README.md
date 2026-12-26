@@ -43,7 +43,7 @@ variables set up the state first:
 
 ## Packaged smoke test on Linux
 
-Install `xdotool`, ImageMagick and Xvfb. The driver waits for the ConfigMap
+Install ImageMagick and Xvfb. The driver waits for the ConfigMap
 watcher update and captures the rendered X11 window.
 
 ```bash
