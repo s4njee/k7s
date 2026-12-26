@@ -75,11 +75,7 @@ async fn run(handle: WindowHandle<Workspace>, cx: &mut AsyncApp, directory: &Pat
     })
     .await?;
     wait_for(handle, cx, "the updated ConfigMap YAML", |workspace, _, _| yaml_contains(workspace, &expected)).await?;
-    let image = handle
-        .update(cx, |_, window, _| window.render_to_image())
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-    image.save(directory.join("configmap.png")).map_err(|error| error.to_string())?;
+    capture_configmap(handle, cx, directory, &namespace).await?;
 
     let mut report = json!({
         "ok": true,
@@ -413,6 +409,33 @@ async fn run(handle: WindowHandle<Workspace>, cx: &mut AsyncApp, directory: &Pat
         report["rolloutUndo"] = json!({ "deployment": name, "restoredRevision": revision });
     }
     Ok(report)
+}
+
+async fn capture_configmap(
+    handle: WindowHandle<Workspace>,
+    cx: &mut AsyncApp,
+    directory: &Path,
+    namespace: &str,
+) -> Result<(), String> {
+    let path = directory.join("configmap.png");
+    if cfg!(target_os = "linux") {
+        // GPUI's X11 backend displays the window but has no offscreen renderer.
+        // Keep it open until the smoke driver captures its X11 window.
+        handle
+            .update(cx, |_, window, _| {
+                window.set_window_title(&format!("k7s packaged smoke {namespace}"));
+            })
+            .map_err(|error| error.to_string())?;
+        cx.background_executor().timer(Duration::from_millis(160)).await;
+        std::fs::write(directory.join("capture-ready"), []).map_err(|error| error.to_string())?;
+        wait_for(handle, cx, "the X11 window capture", |_, _, _| path.is_file().then_some(())).await
+    } else {
+        let image = handle
+            .update(cx, |_, window, _| window.render_to_image())
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        image.save(path).map_err(|error| error.to_string())
+    }
 }
 
 async fn submit_fixture_action(handle: WindowHandle<Workspace>, cx: &mut AsyncApp, description: &str) -> Result<(), String> {

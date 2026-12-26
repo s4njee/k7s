@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -95,6 +95,17 @@ try {
   await waitForFile("initial-yaml");
   kube("-n", namespace, "patch", "configmap", name, "--type=merge", "-p",
     JSON.stringify({ data: { proof: updated, secondKey: "watcher row changed from one key to two" } }));
+  if (process.platform === "linux") {
+    await waitForFile("capture-ready");
+    const title = `^k7s packaged smoke ${namespace}$`;
+    const window = execFileSync("xdotool", ["search", "--onlyvisible", "--name", title], {
+      encoding: "utf8", timeout: 5000,
+    }).trim();
+    assert.match(window, /^\d+$/, "Expected exactly one visible GPUI smoke window");
+    const capture = join(output, "capture.png");
+    execFileSync("import", ["-window", window, capture], { stdio: "inherit", timeout: 10000 });
+    renameSync(capture, join(output, "configmap.png"));
+  }
   const report = JSON.parse(readFileSync(await waitForFile("report.json"), "utf8"));
   assert(report.ok, report.error);
   assert.equal(await ended, 0);

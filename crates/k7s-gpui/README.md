@@ -41,6 +41,17 @@ variables set up the state first:
 | `K7S_TINT=1` | Start the demo with the background tint enabled |
 | `K7S_SNAPSHOT_DELAY` | Seconds to wait before capturing (default 2) |
 
+## Packaged smoke test on Linux
+
+Install `xdotool`, ImageMagick and Xvfb. The driver waits for the ConfigMap
+watcher update and captures the rendered X11 window.
+
+```bash
+xvfb-run -a -s '-screen 0 1440x900x24' node dev/gpui/e2e.mjs \
+  --app /path/to/k7s-gpui.AppImage --kubeconfig /path/to/fixture-config \
+  --context kind-k7s-dev
+```
+
 ## Layout
 
 | Path | What |
