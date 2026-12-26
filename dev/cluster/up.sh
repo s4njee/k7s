@@ -43,10 +43,13 @@ kubectl apply -f "${HERE}/manifests/"
 # itself a supported state worth testing. Enable by passing --metrics.
 if [[ "${1:-}" == "--metrics" ]]; then
   echo "==> Installing metrics-server (with --kubelet-insecure-tls for kind)"
-  kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+  # The fixture runs Kubernetes 1.32 with kind v0.26. Keep the metrics-server
+  # series compatible with that Kubernetes minor.
+  kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.1/components.yaml
   # kind's kubelet serving certs aren't signed by the cluster CA; allow insecure.
   kubectl -n kube-system patch deployment metrics-server --type=json \
     -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+  kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
 fi
 
 echo

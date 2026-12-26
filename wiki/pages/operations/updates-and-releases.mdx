@@ -1,9 +1,16 @@
 # Updates and releases
 
-**Settings → Software Updates** shows the app version and can check the project's GitHub Releases update endpoint. The app checks automatically in the background when a compatible channel is available. Review the new version before installing and restarting.
+**Settings → Software Updates** shows the version and checks GitHub Releases
+when a compatible signed channel is available. Install a preview or move from
+the legacy Tauri app using the [platform instructions](../getting-started/installation).
 
-The [v0.6.0 asset list](https://github.com/s4njee/k7s/releases/expanded_assets/v0.6.0) has no updater manifest or payload signatures. Install that release from the [platform instructions](../getting-started/installation).
+The GPUI release workflow publishes `gpui-latest.json` with the signed
+payloads, when updater keys are configured. The default update URL reads the
+latest stable release. Release candidates are available from their own GitHub
+release pages and leave the stable channel in place.
 
-k7s uses [Tauri's signed updater](https://v2.tauri.app/plugin/updater/) with an embedded verification key. The release workflow only assembles the update manifest when the matching packages and signatures exist. A signed update channel and an end-to-end upgrade and rejection pass are launch gates.
-
-Apple Developer ID signing and notarization apply to the macOS app distribution. The updater signature is a separate verification step. The [platform evidence](../getting-started/installation#platform-evidence) records which package paths have been exercised.
+Updater signatures verify the downloaded payload against the public key
+embedded in the GPUI build. Developer ID signing and notarization are separate
+macOS distribution checks. See the
+[platform evidence](../getting-started/installation#platform-evidence) for
+coverage.

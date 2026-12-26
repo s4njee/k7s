@@ -1,0 +1,2 @@
+# The extension CSP pins the hash of this exact script on all platforms.
+src/extensions/frame.js text eol=lf

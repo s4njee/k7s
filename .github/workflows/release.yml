@@ -1,52 +1,28 @@
-# Release CI (B25): run every suite, then build the app for all three OSes.
-#
-# Runs on:
-#   - a `v*` tag  → builds and attaches the artifacts to a GitHub Release
-#   - a push/PR   → runs the checks and builds before tagging
-#   - manually    → workflow_dispatch, to get a build without cutting a tag
-#
-# Release metadata and lockfiles must agree with the tag before signing or
-# bundling. RC tags publish as prereleases and keep the stable updater channel.
-#
-# Three platform builds (B71): macOS app ZIP with an optional DMG, Windows
-# NSIS installer, and Linux AppImage. The Windows/Linux jobs verify the
-# platform-conditional code (menu, kubeconfig separator, window-state save) —
-# nothing there is exercisable from a macOS-only dev machine.
-#
-# Automatic updates (B72): when the TAURI_SIGNING_PRIVATE_KEY secret exists
-# (the updater's own Ed25519 keypair, independent of Apple's Developer ID), the
-# builds produce signed updater artifacts and the publish-updates job assembles
-# latest.json from their .sig files and attaches it to the release. The app's
-# configured endpoint — …/releases/latest/download/latest.json — serves it once
-# the release is published. Until the secret exists, every job builds the same
-# bundles minus the updater artifacts.
-#
-# The Apple build is **unsigned and unnotarised** — there are no Apple Developer
-# ID secrets in this repo (distinct from the updater key above). Gatekeeper will
-# refuse to open the download until it's cleared (right-click → Open, or
-# `xattr -dr com.apple.quarantine`). Signing needs a Developer ID; wire
-# APPLE_CERTIFICATE et al into the tauri-action step when there is one (B70).
-
-name: release
+name: GPUI release
 
 on:
   push:
-    tags: ["v*"]
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      sign_updates:
+        description: Stage signed update packages from the selected release tag
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
-# A second push to the same ref makes the first build irrelevant; don't pay for it.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+  group: gpui-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   check-version:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
@@ -57,66 +33,55 @@ jobs:
       - name: Check release metadata and tag
         id: version
         run: ./dev/check-version.sh
-      - name: Test release candidate versioning
-        run: node --test dev/release-version.test.mjs
+      - name: Test versions and release staging
+        run: node --test dev/release-version.test.mjs dev/gpui/stage-release.test.mjs
 
-  # Supply-chain gates (B75): fail on known-vulnerable dependencies, in either
-  # lockfile. `cargo audit` exits non-zero only on actual vulnerabilities — the
-  # gtk-rs "unmaintained" warnings on the Linux GTK stack are expected and never
-  # gate; `pnpm audit` fails on high+. Dependabot (../dependabot.yml) opens the
-  # bumps that keep these green.
-  supply-chain:
-    runs-on: ubuntu-latest
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
-
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
-
-      - name: Rust dependency audit
-        run: cargo audit
-        working-directory: src-tauri
-
-      # pnpm before Node: setup-node's pnpm cache needs pnpm to already exist.
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Frontend dependency audit
-        run: pnpm audit --prod --audit-level high
-
-  # `secrets` is not available in job-level `if` expressions. Resolve the
-  # presence of the updater key once, then use this non-sensitive output to
-  # decide whether the manifest job should run.
-  signing-key:
-    needs: check-version
-    runs-on: ubuntu-latest
-    outputs:
-      available: ${{ steps.check.outputs.available }}
-    steps:
-      - name: Check for updater signing key
-        id: check
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        shell: bash
+      - name: Audit native dependency lockfiles
         run: |
-          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
+          cargo audit --file crates/k7s-core/Cargo.lock
+          cargo audit --file crates/k7s-gpui/Cargo.lock
+
+  signing:
+    needs: check-version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.signing.outputs.enabled }}
+    steps:
+      - name: Select updater signing
+        id: signing
+        env:
+          REQUESTED: ${{ inputs.sign_updates && 'true' || 'false' }}
+          PUBLISHING: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'true' || 'false' }}
+          PRERELEASE: ${{ needs.check-version.outputs.prerelease }}
+          PUBLIC_KEY: ${{ github.ref_type == 'tag' && vars.K7S_GPUI_UPDATE_PUBLIC_KEY || '' }}
+          PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.K7S_GPUI_UPDATE_PRIVATE_KEY || '' }}
+        run: |
+          if [[ "$REQUESTED" == false && "$PUBLISHING" == false ]]; then
+            echo enabled=false >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            echo "::error::Select a release tag to stage signed GPUI packages."
+            exit 1
+          elif [[ -n "$PRIVATE_KEY" && -n "$PUBLIC_KEY" ]]; then
+            echo enabled=true >> "$GITHUB_OUTPUT"
+          elif [[ -z "$PRIVATE_KEY" && -z "$PUBLIC_KEY" && "$REQUESTED" == false && "$PRERELEASE" == true ]]; then
+            echo enabled=false >> "$GITHUB_OUTPUT"
           else
-            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Configure both GPUI updater keys before signing or publishing a stable tag."
+            exit 1
           fi
 
-  # B83: the live-harness net. Stands up the kind fixture (seeded, with
-  # metrics-server and the Helm fixture), runs every applicable Rust example
-  # harness through the manifested runner (dev/run-harnesses.mjs — records
-  # pass/skip/fail), uploads the log + JSON on every run, and always tears the
-  # cluster down. Runs per PR (and on every push to main / dispatch) once stable.
   kind:
-    runs-on: ubuntu-latest
+    name: Shared Kubernetes harnesses
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
@@ -128,8 +93,7 @@ jobs:
         with:
           workspaces: src-tauri
 
-      # The examples link k7s_lib → tauri, so the native GTK stack has to be in
-      # place before any cargo invocation, exactly like the Linux build job.
+      # The shared harnesses still live in src-tauri and link the legacy adapter.
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -146,15 +110,14 @@ jobs:
       # for the fixture scripts, helm for the B81 fixture release.
       - name: Install kind, kubectl, and helm
         run: |
-          curl -Lo "$RUNNER_TEMP/kind" https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
+          curl -fsSL -o "$RUNNER_TEMP/kind" https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
           sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
-          curl -Lo "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          curl -fsSL -o "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.32.0/bin/linux/amd64/kubectl
           sudo install -m 0755 "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
 
       - uses: azure/setup-helm@v4
 
-      # Compile all 24 example binaries once; the runner invokes them directly
-      # rather than `cargo run`-ing each.
+      # The example binaries exercise the shared Kubernetes backend.
       - name: Build the example harnesses
         run: cargo build --locked --examples
         working-directory: src-tauri
@@ -189,392 +152,219 @@ jobs:
         if: always()
         run: ./dev/cluster/down.sh
 
-  build:
-    needs: check-version
-    # macos-15 is arm64. Intel would need its own runner and artifact.
-    runs-on: macos-15
-    timeout-minutes: 45
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      # pnpm before Node: setup-node's pnpm cache needs pnpm to already exist.
-      # Version comes from package.json's packageManager field, so CI and a
-      # developer's machine can't drift.
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      # Without this every run rebuilds the whole dependency tree — tauri alone is
-      # several hundred crates, which is most of the wall clock.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install dependencies
-        # --frozen-lockfile: fail rather than silently resolve something new, so a
-        # release is built from exactly the tree the lockfile describes.
-        run: pnpm install --frozen-lockfile
-
-      # ---- the full suite, before anything is built or published ----
-
-      - name: Typecheck
-        run: pnpm run typecheck
-
-      - name: Frontend tests
-        run: pnpm test
-
-      - name: Clippy
-        # Same gate as local development: warnings are errors.
-        run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: src-tauri
-
-      - name: Rust tests
-        run: cargo test --locked
-        working-directory: src-tauri
-
-      # The Kubernetes backend is its own crate (shared with the GPUI front
-      # end), so `cargo test` in src-tauri no longer runs its tests. Same
-      # target dir, so the rust-cache above covers it.
-      - name: Core clippy and tests
-        run: |
-          cargo clippy --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
-          cargo test --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
-        working-directory: src-tauri
-
-      # ---- build ----
-
-      # Automatic updates (B72): the bundler only produces signed updater
-      # artifacts (a `.sig` per update archive) when createUpdaterArtifacts is
-      # on — which requires the updater signing key. The key is a CI secret
-      # independent of Apple's Developer ID, so until it exists we build the
-      # same bundles minus the artifacts via an empty overlay.
-      - name: Prepare updater config overlay
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo '{"bundle":{"createUpdaterArtifacts":true}}' > updater-overlay.json
-            echo "updater artifacts enabled"
-          else
-            echo '{}' > updater-overlay.json
-            echo "no TAURI_SIGNING_PRIVATE_KEY secret yet — building without updater artifacts"
-          fi
-
-      - name: Build the app bundle
-        # `--bundles app` on its own, because the DMG step below is the fragile
-        # part and the .app is the thing that must always come out.
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --bundles app --config updater-overlay.json -- --locked
-
-      - name: Zip the .app
-        # ditto, not `zip`: it preserves the bundle's symlinks and resource forks,
-        # which a plain zip mangles into an app that won't launch.
-        #
-        # This MUST stay ahead of the DMG step. `tauri build --bundles dmg` deletes
-        # bundle/macos/k7s.app once it has folded it into the image ("Cleaning
-        # …/k7s.app"), so zipping afterwards would fail on a missing file — and
-        # only when someone happens to reorder these two steps.
-        run: ditto -c -k --keepParent "src-tauri/target/release/bundle/macos/k7s.app" "k7s-macos-arm64.zip"
-
-      - name: Build the DMG (best-effort)
-        id: dmg
-        # Tauri styles the DMG window with AppleScript, which wants a GUI session
-        # and can fail on a headless runner. That must not fail the release: the
-        # zipped .app above is a complete artifact on its own.
-        continue-on-error: true
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --bundles dmg --config updater-overlay.json -- --locked
-
-      - name: Note a skipped DMG
-        if: steps.dmg.outcome == 'failure'
-        run: echo "::warning::DMG bundling failed on this runner (usually the headless AppleScript step); shipping the zipped .app only."
-
-      # The updater signature (B72) for the publish-updates job. Only exists
-      # when the signing key made createUpdaterArtifacts effective.
-      - name: Upload updater signatures
-        if: env.TAURI_SIGNING_PRIVATE_KEY != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: updater-macos
-          path: src-tauri/target/release/bundle/macos/*.sig
-          if-no-files-found: error
-
-      # ---- publish ----
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: k7s-macos-arm64
-          path: |
-            k7s-macos-arm64.zip
-            src-tauri/target/release/bundle/dmg/*.dmg
-          # The DMG is allowed to be missing (see above); the zip never is, and
-          # upload-artifact fails the step if *nothing* matches.
-          if-no-files-found: error
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: false
-          prerelease: ${{ needs.check-version.outputs.prerelease == 'true' }}
-          make_latest: ${{ needs.check-version.outputs.prerelease == 'true' && 'false' || '' }}
-          generate_release_notes: true
-          body: |
-            Unsigned build — macOS will quarantine it on download.
-            To run it: right-click the app → Open, or `xattr -dr com.apple.quarantine /Applications/k7s.app`.
-          files: k7s-macos-arm64.zip
-
-  # Windows and Linux, first-class (B71): the same suite, then the platform's
-  # own bundle targets. The matrix is the only place this code gets verified —
-  # none of it runs from a macOS-only dev machine.
-  build-windows-linux:
-    needs: check-version
+  package:
+    needs: [check-version, signing]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            bundles: nsis
-            artifact-name: k7s-windows
-            updater-name: updater-windows
-            artifact-paths: |
-              src-tauri/target/release/bundle/nsis/*.exe
+          - os: macos-15
+            format: app
+            artifact: macos-aarch64
           - os: ubuntu-24.04
-            bundles: appimage
-            artifact-name: k7s-linux
-            updater-name: updater-linux
-            artifact-paths: |
-              src-tauri/target/release/bundle/appimage/*.AppImage
+            format: appimage
+            artifact: linux-x86_64
+          - os: windows-latest
+            format: nsis
+            artifact: windows-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    defaults:
+      run:
+        working-directory: crates/k7s-gpui
+        shell: bash
 
     steps:
       - uses: actions/checkout@v4
-
-      # pnpm before Node: setup-node's pnpm cache needs pnpm to already exist.
-      # Version comes from package.json's packageManager field.
-      - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-
+      - name: Install the pinned Rust toolchain
+        run: rustc --version
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
-
-      # Linux builds the GTK/WebKit surface, so its native toolchain has to be
-      # in place before any cargo invocation (build scripts pkg-config it).
-      # `patchelf`/`rpm` are what the tauri bundler shells out to for deb/rpm.
-      - name: Install system dependencies (Linux)
+          workspaces: |
+            crates/k7s-gpui
+            crates/k7s-core
+      - name: Install Linux build and packaging dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libxdo-dev \
-            libssl-dev \
-            build-essential \
-            curl wget file \
-            patchelf rpm \
-            xvfb
-
-      - name: Install dependencies
-        # --frozen-lockfile: fail rather than silently resolve something new.
-        run: pnpm install --frozen-lockfile
-
-      # ---- the full suite, before anything is built or published ----
-      # cargo test/clippy on these OSes are the B71 verification that the
-      # platform-conditional paths hold; they must not be skipped.
-
-      - name: Typecheck
-        run: pnpm run typecheck
-
-      - name: Frontend tests
-        run: pnpm test
-
+          sudo apt-get install -y build-essential clang pkg-config libfontconfig1-dev \
+            libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            mesa-vulkan-drivers libgl1-mesa-dri libfuse2t64 xvfb
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: src-tauri
-
-      - name: Rust tests (Linux)
-        if: runner.os == 'Linux'
+      - name: Rust tests
         run: cargo test --locked
-        working-directory: src-tauri
-
-      # Tauri's Windows test binary links WebView2 and cannot start headlessly
-      # on windows-latest (STATUS_ENTRYPOINT_NOT_FOUND). Clippy/all-targets
-      # above still compiles the app's test targets; compile them here without
-      # launching the native test executable.
-      - name: Rust test compilation (Windows)
-        if: matrix.os == 'windows-latest'
-        run: cargo test --locked --no-run
-        working-directory: src-tauri
-
-      # k7s-core has no WebView, so its tests run on both OSes.
-      - name: Core clippy and tests
-        run: |
-          cargo clippy --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
-          cargo test --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
-        working-directory: src-tauri
-
-      # ---- build ----
-
-      # B72: same overlay trick as the macOS job — signed updater artifacts (and
-      # their `.sig` files) only exist when the signing key is a CI secret. The
-      # step runs bash on both runners, so the conditional is one script.
-      - name: Prepare updater config overlay
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo '{"bundle":{"createUpdaterArtifacts":true}}' > updater-overlay.json
-            echo "updater artifacts enabled"
-          else
-            echo '{}' > updater-overlay.json
-            echo "no TAURI_SIGNING_PRIVATE_KEY secret yet — building without updater artifacts"
-          fi
-
-      - name: Build the bundles
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --bundles ${{ matrix.bundles }} --config updater-overlay.json -- --locked
-
-      # First-window-paint probe (best-effort, B71): launch the built binary and
-      # confirm it survives long enough to have opened a window. A smoke test,
-      # not the QA pass — the real per-platform manual checklist lives in
-      # docs/verification.md and runs on actual hardware. Best-effort because a
-      # headless runner is not the target environment (headless GTK, WebView2
-      # quirks); a crash here is a warning, not a release blocker, until the
-      # first real-host pass has validated the probe itself.
-      - name: Smoke-launch the binary (Linux)
+      - name: Shared core Clippy and tests
         if: runner.os == 'Linux'
-        continue-on-error: true
-        env:
-          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        working-directory: crates/k7s-core
         run: |
-          xvfb-run -a ./src-tauri/target/release/k7s &
-          pid=$!
-          sleep 8
-          if kill -0 "$pid" 2>/dev/null; then
-            echo "k7s stayed up under Xvfb (window opened)"
-            kill "$pid"
-          else
-            wait "$pid" || true
-            echo "::warning::k7s exited before first window paint; verify on a real Linux host"
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Build the native executable
+        env:
+          K7S_GPUI_UPDATE_PUBLIC_KEY: ${{ needs.signing.outputs.enabled == 'true' && vars.K7S_GPUI_UPDATE_PUBLIC_KEY || '' }}
+        run: cargo build --release --locked
+      - name: Install Cargo Packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Prepare AppImage launcher
+        if: runner.os == 'Linux'
+        run: ../../dev/gpui/prepare-appimage.sh
+      - name: Package the native application
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          BUNDLE_FORMAT: ${{ matrix.format }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ needs.signing.outputs.enabled == 'true' && secrets.K7S_GPUI_UPDATE_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ needs.signing.outputs.enabled == 'true' && secrets.K7S_GPUI_UPDATE_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          if [[ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]]; then
+            unset CARGO_PACKAGER_SIGN_PRIVATE_KEY CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD
+          fi
+          umask 022
+          cargo packager --release --formats "$BUNDLE_FORMAT" --out-dir target/packages
+      - name: Archive the macOS bundle
+        if: runner.os == 'macOS'
+        run: |
+          ditto -c -k --keepParent 'target/packages/k7s GPUI.app' target/packages/k7s-gpui-macos-arm64.zip
+      - name: Verify signed updates on macOS
+        if: runner.os == 'macOS'
+        run: ../../dev/gpui/verify-updater.sh
+      - name: Upload native package
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-package-${{ matrix.artifact }}
+          path: |
+            crates/k7s-gpui/target/packages/*.zip
+            crates/k7s-gpui/target/packages/*.tar.gz
+            crates/k7s-gpui/target/packages/*.AppImage
+            crates/k7s-gpui/target/packages/*.exe
+            crates/k7s-gpui/target/packages/*.sig
+          if-no-files-found: error
+      - name: Create the native smoke fixture
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/kind" https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
+          curl -fsSL -o "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.32.0/bin/linux/amd64/kubectl
+          chmod +x "$RUNNER_TEMP/kind" "$RUNNER_TEMP/kubectl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/kind" create cluster --name k7s-native-smoke --wait 90s \
+            --kubeconfig "$RUNNER_TEMP/k7s-native-smoke.yaml"
+      - name: Verify the packaged app on kind
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          cargo build --release --locked --features snapshot
+          cargo packager --release --formats appimage --out-dir target/smoke-packages
+          app=$(find target/smoke-packages -maxdepth 1 -name '*.AppImage' -print -quit)
+          test -n "$app"
+          xvfb-run -a node ../../dev/gpui/e2e.mjs --app "$app" \
+            --kubeconfig "$RUNNER_TEMP/k7s-native-smoke.yaml" --context kind-k7s-native-smoke \
+            --output "$RUNNER_TEMP/gpui-smoke"
+      - name: Upload packaged smoke evidence
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: k7s-gpui-smoke
+          path: |
+            ${{ runner.temp }}/gpui-smoke/*/app.log
+            ${{ runner.temp }}/gpui-smoke/*/report.json
+            ${{ runner.temp }}/gpui-smoke/*/configmap.png
+          if-no-files-found: ignore
+      - name: Remove the native smoke fixture
+        if: always() && runner.os == 'Linux'
+        run: |
+          if [[ -x "$RUNNER_TEMP/kind" ]]; then
+            "$RUNNER_TEMP/kind" delete cluster --name k7s-native-smoke
           fi
 
-      - name: Smoke-launch the binary (Windows)
-        if: matrix.os == 'windows-latest'
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath "src-tauri\target\release\k7s.exe" -PassThru
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) {
-            Write-Output "::warning::k7s exited before first window paint (code $($p.ExitCode)); verify on a real Windows host"
-          } else {
-            Write-Output "k7s stayed up (window opened)"
-            Stop-Process -Id $p.Id -Force
-          }
-
-      # The updater signature (B72) for the publish-updates job. Only exists
-      # when the signing key made createUpdaterArtifacts effective.
-      - name: Upload updater signatures
-        if: env.TAURI_SIGNING_PRIVATE_KEY != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.updater-name }}
-          path: src-tauri/target/release/bundle/**/*.sig
-          if-no-files-found: error
-
-      # ---- publish ----
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact-name }}
-          path: ${{ matrix.artifact-paths }}
-          # Every bundle listed for the OS must exist, or the release is broken.
-          if-no-files-found: error
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: false
-          prerelease: ${{ needs.check-version.outputs.prerelease == 'true' }}
-          make_latest: ${{ needs.check-version.outputs.prerelease == 'true' && 'false' || '' }}
-          files: ${{ matrix.artifact-paths }}
-
-  # Automatic updates (B72): assemble the signed manifest (latest.json) from the
-  # three platform builds' `.sig` files and attach it to the release, where the
-  # app's configured endpoint (…/releases/latest/download/latest.json) serves it
-  # once the release is published. Runs only when the updater signing key is a
-  # CI secret. Only stable tags publish this manifest to the stable channel.
-  publish-updates:
-    needs: [check-version, build, build-windows-linux, signing-key]
-    if: github.ref_type == 'tag' && needs.check-version.outputs.prerelease == 'false' && needs.signing-key.outputs.available == 'true'
-    runs-on: ubuntu-latest
-
+  stage:
+    if: github.ref_type == 'tag'
+    needs: [check-version, audit, signing, kind, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          name: updater-macos
-          path: updater/macos
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: updater-windows
-          path: updater/windows
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: updater-linux
-          path: updater/linux
-
-      - name: Assemble latest.json
+          pattern: gpui-package-*
+          path: native-packages
+      - name: Stage release files
+        env:
+          SIGNED: ${{ needs.signing.outputs.enabled }}
+        run: node dev/gpui/stage-release.mjs native-packages staged "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$SIGNED"
+      - name: Verify updater payload signatures
+        if: needs.signing.outputs.enabled == 'true'
+        env:
+          PUBLIC_KEY: ${{ vars.K7S_GPUI_UPDATE_PUBLIC_KEY }}
         run: |
-          VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -1)"
-          node dev/updater-manifest.mjs \
-            --version "$VERSION" \
-            --tag "$GITHUB_REF_NAME" \
-            --repo s4njee/k7s \
-            --sig-dir updater \
-            --map "darwin-aarch64=k7s.app.tar.gz" \
-            --map "windows-x86_64=k7s-setup.exe" \
-            --map "linux-x86_64=k7s_*_amd64.AppImage" \
-            -o latest.json
-          echo "manifest:"; cat latest.json
-
-      - name: Attach latest.json to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          printf '%s' "$PUBLIC_KEY" | base64 --decode > "$RUNNER_TEMP/gpui.pub"
+          for signature in staged/*.sig; do
+            base64 --decode "$signature" > "$RUNNER_TEMP/package.minisig"
+            minisign -Vm "${signature%.sig}" -p "$RUNNER_TEMP/gpui.pub" -x "$RUNNER_TEMP/package.minisig"
+          done
+      - uses: actions/upload-artifact@v4
         with:
-          files: latest.json
+          name: gpui-release
+          path: staged/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check-version, signing, stage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gpui-release
+          path: staged
+      - name: Publish verified GPUI packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRERELEASE: ${{ needs.check-version.outputs.prerelease }}
+          SIGNED: ${{ needs.signing.outputs.enabled }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          (cd staged && sha256sum --strict --check SHA256SUMS)
+          if release=$(gh release view "$tag" --json isDraft,assets); then
+            if [[ "$(jq -r .isDraft <<< "$release")" != true ]]; then
+              echo "::error::Release $tag is already published."
+              exit 1
+            fi
+            while IFS= read -r asset; do
+              if [[ ! -f "staged/$asset" ]]; then
+                echo "::error::Draft $tag contains an unexpected release asset."
+                exit 1
+              fi
+            done < <(jq -r '.assets[].name' <<< "$release")
+          else
+            options=()
+            if [[ "$PRERELEASE" == true ]]; then
+              options+=(--prerelease --latest=false)
+            fi
+            if [[ "$SIGNED" != true ]]; then
+              options+=(--notes 'Install this GPUI preview manually using the package for your platform.')
+            fi
+            gh release create "$tag" --verify-tag --draft --title "$tag" --generate-notes "${options[@]}"
+          fi
+          gh release upload "$tag" staged/* --clobber
+          if [[ "$PRERELEASE" == true ]]; then
+            gh release edit "$tag" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$tag" --draft=false --prerelease=false --latest
+          fi

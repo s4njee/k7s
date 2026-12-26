@@ -1,53 +1,60 @@
 # Install k7s
 
-Download the asset for your platform from [GitHub Releases](https://github.com/s4njee/k7s/releases). The current download set is documented in the [v0.6.0 release](https://github.com/s4njee/k7s/releases/tag/v0.6.0) and its [asset list](https://github.com/s4njee/k7s/releases/expanded_assets/v0.6.0).
+New tags ship the GPUI desktop app. Choose the package for your operating
+system from [GitHub Releases](https://github.com/s4njee/k7s/releases). Release
+candidates appear under **Pre-release**. Each new release includes a
+`SHA256SUMS` file with the download checksums.
 
 ## macOS on Apple Silicon
 
-1. Download and extract `k7s-macos-arm64.zip`.
-2. Move `k7s.app` into Applications.
-3. Open k7s and select a kubeconfig context.
+1. Download and extract `k7s-gpui-macos-arm64.zip`.
+2. Move **k7s GPUI.app** into Applications.
+3. Open k7s GPUI and select a kubeconfig context.
 
-The v0.6.0 app is an unsigned preview. macOS may quarantine it. Follow your organization's installation policy and [Apple's Gatekeeper guidance](https://support.apple.com/en-us/102445). The release pipeline targets Apple Silicon.
+Preview builds may be unsigned. Follow your organization's installation policy
+and [Apple's Gatekeeper guidance](https://support.apple.com/en-us/102445).
 
 ## Ubuntu 24.04 on x86-64
 
-Download `k7s_0.6.0_amd64.AppImage`. In the download directory, run:
+Download the `k7s-gpui_<version>_x86_64.AppImage`. In the download directory,
+substitute the version from the file name and run the following commands.
 
 ```bash
-chmod +x k7s_0.6.0_amd64.AppImage
-./k7s_0.6.0_amd64.AppImage
+chmod +x k7s-gpui_<version>_x86_64.AppImage
+./k7s-gpui_<version>_x86_64.AppImage
 ```
 
-This package is a preview. The Ubuntu 24.04 virtual-machine acceptance pass exercised the packaged application's release binary with WebKitGTK.
+If the host lacks FUSE 2 compatibility, see the [AppImage troubleshooting guide](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
 
 ## Windows 11 on x86-64
 
-1. Download `k7s_0.6.0_x64-setup.exe` and run the NSIS setup wizard.
-2. Start k7s from the Start menu.
-3. Select a kubeconfig context. Install the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) if the installer or operating system reports it missing.
-
-This package is a preview pending the Windows 11 hands-on acceptance pass.
+1. Download `k7s-gpui_<version>_x64-setup.exe` and run the setup wizard.
+2. Start k7s GPUI from the Start menu.
+3. Select a kubeconfig context.
 
 ## Platform evidence
 
-| Platform | Release artifact | Verified coverage | Release qualification |
-|---|---|---|---|
-| macOS Apple Silicon | App in ZIP | Packaged application used against kind on Apple Silicon | Preview pending Developer ID signing and notarization |
-| Ubuntu 24.04 x86-64 | AppImage | Eight-step release-binary flow in an Ubuntu VM, including API recovery | Preview pending clean-host AppImage and accessibility acceptance |
-| Windows 11 x86-64 | NSIS installer | Build pipeline includes a first-window smoke probe | Preview pending installer and real-host acceptance |
+The release workflow builds the three packages and checks the Linux AppImage
+against an isolated kind cluster. The
+[verification records](https://github.com/s4njee/k7s/blob/main/docs/verification.md)
+cover clean installation and release acceptance on each platform.
 
-[Verification records](https://github.com/s4njee/k7s/blob/main/docs/verification.md) describe the test scope. Signed updates, screen-reader acceptance and the two-release-candidate exit gate are tracked in the [backlog](https://github.com/s4njee/k7s/blob/main/backlog.md).
+## Legacy Tauri downloads
+
+The [v0.6.0 release](https://github.com/s4njee/k7s/releases/tag/v0.6.0) contains
+the prior Tauri app and installers. To switch, install the GPUI package for
+your platform and select your existing kubeconfig context.
 
 ## Build a development copy
 
-Use the [Tauri development prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Install the Node and Rust versions from the repository's workflow and toolchain files, then run:
+Install Rust using rustup. The native crate pins its toolchain. Check the
+[GPUI release workflow](https://github.com/s4njee/k7s/blob/main/.github/workflows/release.yml)
+for the Linux system dependencies.
 
 ```bash
 git clone https://github.com/s4njee/k7s.git
-cd k7s
-pnpm install --frozen-lockfile
-pnpm tauri dev
+cd k7s/crates/k7s-gpui
+cargo run --locked
 ```
 
 For a first cluster, follow [Local kind](./local-kind).

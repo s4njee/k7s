@@ -423,7 +423,7 @@ impl<'a> GatewayClient<'a> {
             let same_target_kind =
                 |to: &Value| to["group"] == target.group && to["kind"] == target.kind;
             let target_matches = array(&spec["to"]).any(|to| {
-                same_target_kind(to) && to["name"].as_str().map_or(true, |name| name == target.name)
+                same_target_kind(to) && to["name"].as_str().is_none_or(|name| name == target.name)
             });
             let permits = source_matches && target_matches;
             allowed |= permits;
@@ -456,10 +456,11 @@ async fn list_kind<'a>(
                 Some(namespace) => Api::namespaced_with(client.clone(), namespace, &resource),
                 None => Api::all_with(client.clone(), &resource),
             };
-            let result = api
-                .list(&ListParams::default().timeout(5))
+            let params = ListParams::default();
+            let result = tokio::time::timeout(std::time::Duration::from_secs(5), api.list(&params))
                 .await
                 .ok()
+                .and_then(Result::ok)
                 .map(|list| list.items);
             entry.insert(result)
         }
@@ -711,7 +712,7 @@ impl Graph {
                 (attachment.port.is_some() || !attachment.section.is_empty())
                     && attachment
                         .port
-                        .map_or(true, |port| listener["port"].as_u64() == Some(port))
+                        .is_none_or(|port| listener["port"].as_u64() == Some(port))
                     && (attachment.section.is_empty() || listener["name"] == attachment.section)
             })
             .filter_map(|listener| listener["name"].as_str())

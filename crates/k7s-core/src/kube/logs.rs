@@ -121,9 +121,7 @@ pub fn log_params(container: &str, opts: &LogStreamOptions) -> LogParams {
     match (&opts.since_time, opts.since_seconds) {
         (Some(ts), _) => {
             // Parse the resume time; ignore a malformed value rather than failing.
-            if let Ok(dt) = DateTime::parse_from_rfc3339(ts) {
-                lp.since_time = Some(dt.with_timezone(&Utc));
-            }
+            lp.since_time = ts.parse().ok();
         }
         (None, Some(secs)) => lp.since_seconds = Some(secs),
         (None, None) => {}

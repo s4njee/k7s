@@ -8,7 +8,7 @@ use kube::ResourceExt;
 use kube::api::{Api, ListParams};
 use serde::Serialize;
 
-use super::{ClientManager, dto::EventInvolved, mappers, mutations::Target, objects};
+use super::{ClientManager, dto::EventInvolved, mappers, mutations::Target, objects, utc_time};
 use crate::AppResult;
 
 #[derive(Clone, Debug, Serialize)]
@@ -57,7 +57,8 @@ pub async fn list(manager: &ClientManager, target: Target<'_>) -> AppResult<Vec<
                 .map(|time| time.0)
                 .or_else(|| event.event_time.as_ref().map(|time| time.0))
                 .or_else(|| event.last_timestamp.as_ref().map(|time| time.0))
-                .or_else(|| event.creation_timestamp().map(|time| time.0));
+                .or_else(|| event.creation_timestamp().map(|time| time.0))
+                .map(utc_time);
             let involved = event.involved_object;
             EventItem {
                 type_: event.type_.unwrap_or_else(|| "Normal".into()),
@@ -84,5 +85,6 @@ fn last_seen(event: &Event) -> DateTime<Utc> {
         .map(|time| time.0)
         .or_else(|| event.event_time.as_ref().map(|time| time.0))
         .or_else(|| event.creation_timestamp().map(|time| time.0))
+        .map(utc_time)
         .unwrap_or(DateTime::UNIX_EPOCH)
 }

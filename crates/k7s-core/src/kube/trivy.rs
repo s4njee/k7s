@@ -151,7 +151,7 @@ pub(super) async fn reports_for(
         let updated = data["updateTimestamp"]
             .as_str()
             .and_then(|time| time.parse::<DateTime<Utc>>().ok())
-            .or_else(|| report.creation_timestamp().map(|time| time.0));
+            .or_else(|| report.creation_timestamp().map(|time| super::utc_time(time.0)));
         let rank = (std::cmp::Reverse(distance), updated, name.clone());
         let item = ContainerReport {
             container: container.clone(),

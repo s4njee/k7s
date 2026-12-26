@@ -135,8 +135,8 @@ implementation reports live in the legacy file named for each row.
 ### B96 — GPUI front end *(cluster views, terminals, logs, row actions, YAML and settings landed)*
 
 Replace the Tauri/React webview with a native GPUI app, styled with the
-xxplorer Dark design system. It runs side by side with the Tauri app until it
-reaches parity; then Tauri and React retire.
+xxplorer Dark design system. New tags publish GPUI packages. Tauri remains
+available for legacy users while the remaining parity checks are completed.
 
 **Landed.** The Kubernetes backend moved out of `src-tauri` into
 `crates/k7s-core`, which emits through an `Events` sink instead of a Tauri

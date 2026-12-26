@@ -1,27 +1,7 @@
-# Packaged-app e2e (B83): the golden path driven through tauri-driver/WebDriver
-# against the kind fixture. Runs nightly, on demand, and for RC tags. WebKit under
-# xvfb flakes; each run uploads e2e-results.json — the per-step ledger used to
-# judge the seven-day flake rate.
-#
-# Flake gate: once the nightly suite shows <5% flake over 7 days, promote this
-# job (as-is) into release.yml as a required PR/main check and remove the
-# schedule. Until then nightly runs are informational. RC run results are
-# part of the manual acceptance gate in backlog B86.
-#
-# The app under test is the *release* binary built with dev/tauri.e2e.conf.json
-# (window devtools enabled — required for the WebDriver session; the config is
-# never shipped). The outage step stops/starts the kind control-plane container
-# and can be skipped on manual runs via the workflow_dispatch input.
-
-name: e2e-nightly
+# Legacy Tauri packaged-app e2e against an isolated kind fixture.
+name: Legacy Tauri e2e
 
 on:
-  push:
-    tags:
-      - 'v*-rc.*'
-  schedule:
-    # 05:23 UTC — off-peak, off the :00/:30 marks.
-    - cron: "23 5 * * *"
   workflow_dispatch:
     inputs:
       skip_outage:
@@ -30,7 +10,7 @@ on:
         default: false
 
 concurrency:
-  group: e2e-nightly
+  group: tauri-legacy-e2e
   cancel-in-progress: false
 
 jobs:

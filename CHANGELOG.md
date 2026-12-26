@@ -14,8 +14,18 @@ CI checks that the tag, app metadata and lockfiles carry the same version.
 
 ## [Unreleased]
 
+### Changed
+
+- New releases ship GPUI packages for Apple Silicon, Linux x86-64 and Windows
+  x86-64. Previous Tauri downloads remain available in releases through v0.6.0.
+
 ### Fixed
 
+- Release checks preserve the extension script hash on Windows and wait for
+  metrics-server before testing Service forwards. The reference harness now
+  resolves Endpoints and EndpointSlices.
+- Updated the Kubernetes client, updater and dependency lockfiles to use
+  versions that pass the Tauri dependency audit.
 - Column reordering works across table headers and stays in sync with the
   column menu. Saved views restore the saved column configuration and sort.
 - Helm-owned metadata is read-only in Properties and rejected by the backend.

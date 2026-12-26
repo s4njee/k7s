@@ -5,7 +5,9 @@
 
 > 📖 **Primary Documentation:** The complete user guide, architecture breakdown, and reference manual are hosted on the [**k7s Documentation Wiki**](https://s4njee.github.io/k7s/).
 
-A Lens-style **Kubernetes visual monitor** built as a [Tauri](https://tauri.app) desktop app — a Rust backend talking to the Kubernetes API, with a React + TypeScript frontend that recreates the design in [`design/`](design/).
+A Lens-style **Kubernetes visual monitor** with a native [GPUI](https://crates.io/crates/gpui-pre)
+desktop interface and a Rust backend. New releases ship GPUI packages for macOS,
+Linux and Windows. The legacy Tauri desktop build is available under [v0.6.0](https://github.com/s4njee/k7s/releases/tag/v0.6.0).
 
 Left navigation over all common resource kinds, live resource tables with namespace filtering, and a pod detail panel with **streaming logs**, **YAML view/edit/apply**, and **Events**.
 
@@ -16,10 +18,9 @@ The [resource catalog](wiki/pages/reference/supported-resources.mdx) includes
 
 > Design source of truth: [`design/README.md`](design/README.md) (exact tokens/spacing) and the interactive prototype [`design/K8s Monitor.dc.html`](design/). See [`plan.md`](plan.md) for architecture and [`tasks.md`](tasks.md) for the epic/story breakdown.
 
-## Screenshots
+## Legacy Tauri screenshots
 
-Captured from demo mode, so the data is the stable fixture set rather than a real
-cluster. Regenerate with `pnpm dev:shots` (see [`dev/shots.mjs`](dev/shots.mjs)).
+Captured from the browser demo using fixture data. Regenerate with `pnpm dev:shots` (see [`dev/shots.mjs`](dev/shots.mjs)).
 
 ![The resource table](docs/screenshots/01-pods-table.png)
 
@@ -70,14 +71,30 @@ one. Filesystems are sorted fullest-first.*
 - **Light and dark themes**, following the OS by default. Light mode keeps a bright work area with dark side panels; the terminal and charts resolve their colours from the live design tokens rather than a hardcoded copy.
 - **Status bar** with API latency, nodes ready, and cluster CPU/MEM % (via `metrics.k8s.io`, degrading to `—` when metrics-server is absent).
 
-## Prerequisites
+## Run the GPUI app
+
+Install Rust with rustup and build from the native crate directory. The crate
+pins the toolchain. For Linux system libraries, see the GPUI release workflow.
+
+```bash
+cd crates/k7s-gpui
+cargo run --locked
+```
+
+See the [native crate guide](crates/k7s-gpui/README.md) for demo mode and snapshot
+tests, and the [installation guide](wiki/pages/getting-started/installation.mdx)
+for platform packages.
+
+## Legacy Tauri development
+
+### Prerequisites
 
 - **Node** ≥ 20 and npm
 - **Rust** (stable) + the [Tauri v2 prerequisites](https://tauri.app/start/prerequisites/) for your OS
 - A working **kubeconfig** to run against a real cluster (optional — see demo mode)
 - For the fixture cluster: [`kind`](https://kind.sigs.k8s.io/) + `kubectl`
 
-## Getting started
+### Getting started
 
 ```bash
 npm install
@@ -186,60 +203,27 @@ skip); a broken code path fails the run. Note `helm_write_check` writes — it
 rolls the fixture release back and uninstalls it, so re-run `helm-fixture.sh`
 before a second run.
 
-## Build
+## Build GPUI packages
 
-```bash
-npm run tauri:build              # produces a native app/installer under src-tauri/target
-```
+From `crates/k7s-gpui`, run `cargo build --release --locked` and install Cargo
+Packager with `cargo install cargo-packager --version 0.11.8 --locked`. Use
+`cargo packager --release --formats app` on macOS, `appimage` on Linux, or
+`nsis` on Windows. On Linux, first run
+`../../dev/gpui/prepare-appimage.sh` and build with a `022` umask.
 
-Output: `src-tauri/target/release/bundle/macos/k7s.app` (and a `.dmg`). Fonts are
-bundled locally, so the app needs no network at startup, and the palette is chosen
-before first paint (from a `localStorage` cache, since prefs load asynchronously)
-so there's no flash of the wrong theme. Launching without a kubeconfig lands in a
-clean disconnected state.
+The [GPUI release workflow](.github/workflows/release.yml) stages and verifies
+all three downloads before it publishes a tag. Release-candidate tags use the
+GitHub prerelease channel. A candidate can ship for manual installation without
+updater keys. The stable update channel requires signed payloads and serves
+`gpui-latest.json` from the latest stable release.
 
-> The Tauri window's own `backgroundColor` is still the dark `#0d0d0f`, so
-> launching *in light mode* shows a brief dark frame before the webview paints.
-> That one is static config and can't follow the runtime theme.
+Configure `K7S_GPUI_UPDATE_PUBLIC_KEY` as a repository variable and
+`K7S_GPUI_UPDATE_PRIVATE_KEY` and its password, if used, as repository secrets.
+The password secret is `K7S_GPUI_UPDATE_PRIVATE_KEY_PASSWORD`. Select a tag and
+enable **Sign update packages** in a manual workflow run to stage signed
+packages in GitHub Actions for inspection.
 
-> Note: the final `.dmg` styling step (`bundle_dmg.sh`) drives Finder/AppleScript
-> and requires a logged-in GUI session — it fails in headless/CI environments even
-> though the `.app` bundle itself builds fine. Build on a desktop session (or ship
-> the `.app`) to get the `.dmg`.
-
-### Automatic updates (releases)
-
-The app's update endpoint is `…/releases/latest/download/latest.json` on GitHub
-Releases. The release workflow only produces signed updater artifacts and
-publishes that manifest when the **updater** signing key is a repo secret —
-independent of Apple's Developer ID, and a prerequisite for the B70 pass later:
-
-```bash
-# generate the keypair (keep the .key safe; CI needs its contents + password)
-pnpm tauri signer generate -w ~/.tauri/k7s.key -p '<a strong password>'
-```
-
-Then add two GitHub Actions secrets: `TAURI_SIGNING_PRIVATE_KEY` (the contents
-of `~/.tauri/k7s.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Until they
-exist, releases build and attach the same bundles, just without the updater
-artifacts — the app degrades to "no update available". See
-[`dev/updater-manifest.mjs`](dev/updater-manifest.mjs) for how `latest.json` is
-assembled.
-
-### Native GPUI preview
-
-From `crates/k7s-gpui`, build with `cargo build --release --locked`. Install
-Cargo Packager with `cargo install cargo-packager --version 0.11.8 --locked`, then
-run `cargo packager --release --formats app` on macOS. Use `appimage` on Linux
-and `nsis` on Windows.
-
-The Native GPUI workflow builds all three packages. To stage signed update
-assets, run it on a release tag with **Sign update packages** enabled. Configure
-`K7S_GPUI_UPDATE_PUBLIC_KEY` as a repository variable and
-`K7S_GPUI_UPDATE_PRIVATE_KEY` and `K7S_GPUI_UPDATE_PRIVATE_KEY_PASSWORD` as
-secrets. The workflow produces the packages and `gpui-latest.json` for the
-tagged release. Upload the signed packages and the manifest to that release
-together. [Native GPUI workflow](.github/workflows/gpui.yml)
+### Packaged GPUI smoke test
 
 Build with `--features snapshot` and package that build to run the native
 smoke test. The harness creates and removes its own namespace, checks the

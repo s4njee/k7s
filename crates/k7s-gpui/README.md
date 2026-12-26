@@ -1,7 +1,7 @@
 # k7s-gpui
 
 The native k7s front end, built on [GPUI](https://crates.io/crates/gpui-pre) and styled with the
-xxplorer Dark design system. It runs alongside the Tauri app while it catches up (backlog B96).
+xxplorer Dark design system. New k7s release tags publish this app. See B96 for remaining feature parity work.
 Both front ends use the same backend, [`k7s-core`](../k7s-core).
 
 ```bash

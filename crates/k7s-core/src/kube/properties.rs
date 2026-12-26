@@ -13,7 +13,7 @@
 
 use super::dto::{Cell, NavTarget, Tone};
 use super::helm;
-use super::{objects, Cid, ClientManager};
+use super::{objects, utc_time, Cid, ClientManager};
 use super::tls;
 use crate::error::{AppError, AppResult};
 use k8s_openapi::api::admissionregistration::v1::{
@@ -987,7 +987,7 @@ pub async fn gather_pod(
             Field {
                 label: "started".into(),
                 value: match status.start_time.as_ref() {
-                    Some(t) => Cell::age(Some(t.0.to_rfc3339())),
+                    Some(t) => Cell::age(Some(utc_time(t.0).to_rfc3339())),
                     None => muted(DASH),
                 },
                 nav: None,
@@ -1668,7 +1668,7 @@ async fn gather_deployment(client: Client, namespace: &str, name: &str) -> AppRe
                 c(want.to_string()),
                 c(s.replicas.to_string()),
                 Cell::new(rs_ready.to_string(), ready_tone(rs_ready, want)),
-                Cell::age(rs.creation_timestamp().map(|t| t.0.to_rfc3339())),
+                Cell::age(rs.creation_timestamp().map(|t| utc_time(t.0).to_rfc3339())),
             ]
         })
         .collect();
@@ -1690,7 +1690,7 @@ async fn gather_deployment(client: Client, namespace: &str, name: &str) -> AppRe
                 status: cd.status,
                 reason: or_dash(cd.reason),
                 message: or_dash(cd.message),
-                since: cd.last_transition_time.map(|t| t.0.to_rfc3339()),
+                since: cd.last_transition_time.map(|t| utc_time(t.0).to_rfc3339()),
             })
             .collect(),
     );
@@ -1912,8 +1912,8 @@ async fn gather_lease(client: Client, namespace: &str, name: &str) -> AppResult<
         holder_field,
         field("duration (seconds)", or_dash(spec.lease_duration_seconds.map(|n| n.to_string()))),
         field("transitions", or_dash(spec.lease_transitions.map(|n| n.to_string()))),
-        field("acquired", or_dash(spec.acquire_time.map(|time| time.0.to_rfc3339()))),
-        field("renewed", or_dash(spec.renew_time.map(|time| time.0.to_rfc3339()))),
+        field("acquired", or_dash(spec.acquire_time.map(|time| utc_time(time.0).to_rfc3339()))),
+        field("renewed", or_dash(spec.renew_time.map(|time| utc_time(time.0).to_rfc3339()))),
     ]);
     meta_sections(&mut props, &lease);
     Ok(props)
@@ -1931,26 +1931,16 @@ async fn gather_statefulset(client: Client, namespace: &str, name: &str) -> AppR
     let mut props = Properties::default();
 
     // The governing headless Service is what gives the pods stable DNS.
-    // `serviceName` is a required field but *not* a guarantee the Service exists
-    // — Argo's application-controller names one that was never created — so
-    // verify before linking, the same rule the volume sources follow. A missing
-    // one is worth flagging rather than quietly linking nowhere: without it the
-    // pods' DNS names don't resolve.
-    let svc_name = spec.service_name.clone();
-    let svc_exists = !svc_name.is_empty()
-        && Api::<Service>::namespaced(client.clone(), namespace)
-            .get_metadata(&svc_name)
-            .await
-            .is_ok();
-    let service_field = match (svc_name.is_empty(), svc_exists) {
-        (true, _) => field("service name", DASH),
-        (false, true) => nav_field(
-            "service name",
-            svc_name.clone(),
-            Some(NavTarget::namespaced("services", namespace, svc_name.clone())),
-        ),
-        (false, false) => {
-            field_toned("service name", format!("{svc_name} (not found)"), Tone::Warn)
+    // A named Service may be missing, in which case the pods' DNS names won't resolve.
+    let service_field = match spec.service_name.as_deref().filter(|name| !name.is_empty()) {
+        None => field("service name", DASH),
+        Some(svc_name) => {
+            let services = Api::<Service>::namespaced(client.clone(), namespace);
+            if services.get_metadata(svc_name).await.is_ok() {
+                nav_field("service name", svc_name, Some(NavTarget::namespaced("services", namespace, svc_name)))
+            } else {
+                field_toned("service name", format!("{svc_name} (not found)"), Tone::Warn)
+            }
         }
     };
 
@@ -2072,7 +2062,7 @@ async fn gather_statefulset(client: Client, namespace: &str, name: &str) -> AppR
                                 Tone::Secondary,
                                 Some(NavTarget::cluster("persistentvolumes", volume)),
                             ),
-                            Cell::age(p.creation_timestamp().map(|t| t.0.to_rfc3339())),
+                            Cell::age(p.creation_timestamp().map(|t| utc_time(t.0).to_rfc3339())),
                         ]
                     })
                     .collect()
@@ -2098,7 +2088,7 @@ async fn gather_statefulset(client: Client, namespace: &str, name: &str) -> AppR
                 status: cd.status,
                 reason: or_dash(cd.reason),
                 message: or_dash(cd.message),
-                since: cd.last_transition_time.map(|t| t.0.to_rfc3339()),
+                since: cd.last_transition_time.map(|t| utc_time(t.0).to_rfc3339()),
             })
             .collect(),
     );
@@ -2139,12 +2129,12 @@ async fn object_events(client: &Client, namespace: &str, name: &str) -> Vec<Vec<
 /// Best "last seen" time for an event: lastTimestamp, else eventTime, else creation.
 fn event_last_seen(e: &Event) -> chrono::DateTime<chrono::Utc> {
     if let Some(t) = &e.last_timestamp {
-        return t.0;
+        return utc_time(t.0);
     }
     if let Some(t) = &e.event_time {
-        return t.0;
+        return utc_time(t.0);
     }
-    e.creation_timestamp().map(|t| t.0).unwrap_or_else(chrono::Utc::now)
+    e.creation_timestamp().map(|t| utc_time(t.0)).unwrap_or_else(chrono::Utc::now)
 }
 
 /// Tone for a claim/volume phase, matching the tables' storageTone.
@@ -2760,7 +2750,7 @@ async fn gather_node(client: Client, name: &str) -> AppResult<Properties> {
                 status: cd.status,
                 reason: or_dash(cd.reason),
                 message: or_dash(cd.message),
-                since: cd.last_transition_time.map(|t| t.0.to_rfc3339()),
+                since: cd.last_transition_time.map(|t| utc_time(t.0).to_rfc3339()),
             })
             .collect(),
     );
@@ -2843,7 +2833,7 @@ async fn gather_hpa(client: Client, namespace: &str, name: &str) -> AppResult<Pr
                 status
                     .as_ref()
                     .and_then(|s| s.last_scale_time.as_ref())
-                    .map(|t| t.0.to_rfc3339())
+                    .map(|t| utc_time(t.0).to_rfc3339())
                     .unwrap_or_else(|| DASH.into()),
             ),
         ],
@@ -2871,7 +2861,7 @@ async fn gather_hpa(client: Client, namespace: &str, name: &str) -> AppResult<Pr
                     status: c0.status.clone(),
                     reason: c0.reason.clone().unwrap_or_default(),
                     message: c0.message.clone().unwrap_or_default(),
-                    since: c0.last_transition_time.as_ref().map(|t| t.0.to_rfc3339()),
+                    since: c0.last_transition_time.as_ref().map(|t| utc_time(t.0).to_rfc3339()),
                 })
                 .collect(),
         );
@@ -3005,7 +2995,10 @@ async fn gather_networkpolicy(client: Client, namespace: &str, name: &str) -> Ap
     let api: Api<NetworkPolicy> = Api::namespaced(client.clone(), namespace);
     let np = api.get(name).await.map_err(AppError::from)?;
     let spec = np.spec.clone().unwrap_or_default();
-    let selector = &spec.pod_selector;
+    let selector = spec.pod_selector.unwrap_or_else(|| LabelSelector {
+        match_labels: Some(BTreeMap::new()),
+        ..Default::default()
+    });
     let mut props = Properties::default();
 
     props.fields(
@@ -3026,7 +3019,7 @@ async fn gather_networkpolicy(client: Client, namespace: &str, name: &str) -> Ap
         ],
     );
 
-    let pods = gather_selector_pods(&client, namespace, selector).await;
+    let pods = gather_selector_pods(&client, namespace, &selector).await;
     props.push_table(
         "Pods selected",
         Some("no pods match this policy's selector"),
@@ -3416,7 +3409,7 @@ async fn gather_namespace(client: Client, name: &str) -> AppResult<Properties> {
                     ),
                     c(limitrange_types(lr)),
                     lr.creation_timestamp()
-                        .map(|t| Cell::age(Some(t.0.to_rfc3339())))
+                        .map(|t| Cell::age(Some(utc_time(t.0).to_rfc3339())))
                         .unwrap_or_else(|| muted(DASH)),
                 ]
             })
@@ -3523,7 +3516,8 @@ async fn gather_pod_networkpolicies(
         .into_iter()
         .filter_map(|np| {
             let spec = np.spec.as_ref()?;
-            if !selector_matches_pod(&spec.pod_selector, pod_labels) {
+            let selector = spec.pod_selector.as_ref();
+            if !selector.is_none_or(|selector| selector_matches_pod(selector, pod_labels)) {
                 return None;
             }
             let name = np.name_any();
@@ -3533,9 +3527,9 @@ async fn gather_pod_networkpolicies(
                     Tone::Primary,
                     Some(NavTarget::namespaced("networkpolicies", namespace, name)),
                 ),
-                c(selector_text(spec.pod_selector.match_labels.as_ref())),
+                c(selector_text(selector.and_then(|selector| selector.match_labels.as_ref()))),
                 np.creation_timestamp()
-                    .map(|t| Cell::age(Some(t.0.to_rfc3339())))
+                    .map(|t| Cell::age(Some(utc_time(t.0).to_rfc3339())))
                     .unwrap_or_else(|| muted(DASH)),
             ])
         })

@@ -162,7 +162,7 @@ async fn metrics_loop(
         tick.tick().await;
 
         // Skip most attempts while the API is known-absent (probe every ~4th tick).
-        if miss_streak > 0 && miss_streak % 4 != 0 {
+        if miss_streak > 0 && !miss_streak.is_multiple_of(4) {
             miss_streak += 1;
             continue;
         }

@@ -25,6 +25,8 @@ fn gvk_for(kind: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match kind {
         "pods" => ("", "v1", "Pod"),
         "services" => ("", "v1", "Service"),
+        "endpoints" => ("", "v1", "Endpoints"),
+        "endpointslices" => ("discovery.k8s.io", "v1", "EndpointSlice"),
         "serviceaccounts" => ("", "v1", "ServiceAccount"),
         "ingressclasses" => ("networking.k8s.io", "v1", "IngressClass"),
         "configmaps" => ("", "v1", "ConfigMap"),

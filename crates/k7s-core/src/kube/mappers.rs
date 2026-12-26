@@ -9,7 +9,7 @@
 
 use super::discovery::PrinterColumn;
 use super::dto::{Cell, CronMeta, InvolvedRef, JobMeta, NavTarget, PodMeta, PodResources, Row, Tone};
-use super::jsonpath;
+use super::{jsonpath, utc_time};
 use super::metrics::{parse_cpu_millis, parse_mem_bytes};
 use k8s_openapi::api::admissionregistration::v1::{
     MutatingWebhookConfiguration, ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding,
@@ -54,7 +54,7 @@ pub(crate) fn uid_of<K: ResourceExt>(obj: &K) -> String {
 /// RFC3339 creation timestamp string, or "" if unset.
 fn creation_rfc3339<K: ResourceExt>(obj: &K) -> String {
     obj.creation_timestamp()
-        .map(|t| t.0.to_rfc3339())
+        .map(|t| utc_time(t.0).to_rfc3339())
         .unwrap_or_default()
 }
 
@@ -115,7 +115,7 @@ pub fn humanize_duration(mut secs: i64) -> String {
 
 /// Seconds between an RFC3339-ish k8s `Time` and now (clamped at 0).
 fn secs_since(t: &k8s_openapi::apimachinery::pkg::apis::meta::v1::Time) -> i64 {
-    (chrono::Utc::now() - t.0).num_seconds().max(0)
+    (chrono::Utc::now() - utc_time(t.0)).num_seconds().max(0)
 }
 
 /// Render an IntOrString ("25%" or "1") — PDB minAvailable/maxUnavailable.
@@ -546,7 +546,7 @@ pub fn map_job(j: &Job) -> Row {
     let duration = match j.status.as_ref() {
         Some(st) => match (&st.start_time, &st.completion_time) {
             (Some(start), Some(end)) => {
-                humanize_duration((end.0 - start.0).num_seconds().max(0))
+                humanize_duration((utc_time(end.0) - utc_time(start.0)).num_seconds().max(0))
             }
             _ => "—".to_string(),
         },
@@ -771,7 +771,7 @@ pub fn map_networkpolicy(np: &NetworkPolicy) -> Row {
     // An empty selector matches every pod in the namespace — kubectl prints
     // "<none>" for it, but that reads as "no selection"; "—" keeps the app's
     // none-language and the properties panel spells out "all pods".
-    let selector = np.spec.as_ref().map(|s| &s.pod_selector);
+    let selector = np.spec.as_ref().and_then(|s| s.pod_selector.as_ref());
     let text = selector
         .and_then(|sel| sel.match_labels.as_ref())
         .map(match_labels_text)
@@ -1644,13 +1644,13 @@ pub fn map_event(e: &k8s_openapi::api::core::v1::Event) -> Row {
 /// Best "last seen" time for an event: lastTimestamp, else eventTime, else creation.
 fn event_last_seen(e: &k8s_openapi::api::core::v1::Event) -> chrono::DateTime<chrono::Utc> {
     if let Some(t) = &e.last_timestamp {
-        return t.0;
+        return utc_time(t.0);
     }
     if let Some(t) = &e.event_time {
-        return t.0;
+        return utc_time(t.0);
     }
     e.creation_timestamp()
-        .map(|t| t.0)
+        .map(|t| utc_time(t.0))
         .unwrap_or_else(chrono::Utc::now)
 }
 
@@ -1693,7 +1693,7 @@ pub fn map_dynamic(o: &kube::core::DynamicObject, namespaced: bool, columns: &[P
         let condition = gateway.then(|| super::gateway::condition_cell(o, &col.name)).flatten();
         cells.push(condition.unwrap_or_else(|| printer_cell(o, col)));
     }
-    cells.push(Cell::age(o.creation_timestamp().map(|t| t.0.to_rfc3339())));
+    cells.push(Cell::age(o.creation_timestamp().map(|t| utc_time(t.0).to_rfc3339())));
     simple_row(o, cells)
 }
 

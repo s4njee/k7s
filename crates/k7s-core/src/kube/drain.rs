@@ -394,20 +394,10 @@ mod tests {
     /// 429 means a PDB held the eviction back; anything else is a real error.
     #[test]
     fn pdb_block_is_detected_by_status_code() {
-        let too_many = kube::Error::Api(kube::error::ErrorResponse {
-            status: "Failure".into(),
-            message: "Cannot evict pod as it would violate the pod's disruption budget.".into(),
-            reason: "TooManyRequests".into(),
-            code: 429,
-        });
+        let too_many = kube::Error::Api(kube::core::Status::failure("Cannot evict pod as it would violate the pod's disruption budget.", "TooManyRequests").with_code(429).boxed());
         assert!(is_pdb_block(&too_many));
 
-        let not_found = kube::Error::Api(kube::error::ErrorResponse {
-            status: "Failure".into(),
-            message: "pods \"x\" not found".into(),
-            reason: "NotFound".into(),
-            code: 404,
-        });
+        let not_found = kube::Error::Api(kube::core::Status::failure("pods \"x\" not found", "NotFound").with_code(404).boxed());
         assert!(!is_pdb_block(&not_found));
     }
 }

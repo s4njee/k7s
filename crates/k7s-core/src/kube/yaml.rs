@@ -146,7 +146,7 @@ fn edited_object(target: &Target<'_>, text: &str) -> AppResult<DynamicObject> {
         .metadata
         .resource_version
         .as_deref()
-        .map_or(true, str::is_empty)
+        .is_none_or(str::is_empty)
     {
         return Err(AppError::Other(
             "Keep metadata.resourceVersion to detect concurrent changes.".into(),

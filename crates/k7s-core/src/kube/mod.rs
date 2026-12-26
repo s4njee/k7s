@@ -46,6 +46,21 @@ use serde::{Deserialize, Serialize};
 pub use dto::Row;
 pub use manager::ClientManager;
 
+/// Convert the Kubernetes client's timestamp to the app's existing UTC representation.
+pub(crate) fn utc_time(timestamp: k8s_openapi::jiff::Timestamp) -> chrono::DateTime<chrono::Utc> {
+    let nanos = i64::from(timestamp.subsec_nanosecond());
+    let seconds = timestamp.as_second() + nanos.div_euclid(1_000_000_000);
+    chrono::DateTime::from_timestamp(seconds, nanos.rem_euclid(1_000_000_000) as u32)
+        .expect("Kubernetes timestamps are within Chrono's range")
+}
+
+#[cfg(test)]
+#[test]
+fn utc_time_preserves_fractional_seconds_before_the_epoch() {
+    let stamp = "1969-12-31T23:59:58.750Z".parse().unwrap();
+    assert_eq!(utc_time(stamp).to_rfc3339(), "1969-12-31T23:59:58.750+00:00");
+}
+
 /// A cluster identity, used to key per-cluster state and to namespace every
 /// event channel (B76). The kubeconfig context name — unique per kubeconfig,
 /// which is what the switcher and the imported-context map already key on.

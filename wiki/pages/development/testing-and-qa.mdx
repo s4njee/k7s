@@ -52,4 +52,9 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ### 3. Accessibility Testing (axe)
 `src/axe-views.test.tsx` checks the Overview, resource table, cluster switcher, detail panel and terminal in both themes. The tests fail on serious or critical axe findings for the applicable structural rules. The release checklist covers contrast in a real webview and the VoiceOver and NVDA flows.
 
-The [packaged-app workflow](https://github.com/s4njee/k7s/actions/workflows/e2e-nightly.yml) runs nightly and on release-candidate tags. Keep the per-step e2e and live-harness ledgers for both release candidates. The [verification notes](https://github.com/s4njee/k7s/blob/main/docs/verification.md) identify the per-platform clean-install checks.
+The [GPUI release workflow](https://github.com/s4njee/k7s/actions/workflows/release.yml)
+checks the packaged Linux app and the shared Kubernetes harnesses.
+The [legacy Tauri e2e workflow](https://github.com/s4njee/k7s/actions/workflows/e2e-nightly.yml)
+is available for manual runs. Keep the package and live-harness results for
+both candidates. See the [verification notes](https://github.com/s4njee/k7s/blob/main/docs/verification.md)
+for the per-platform clean-install checks.

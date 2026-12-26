@@ -39,6 +39,20 @@ The clean checkouts used `pnpm install --frozen-lockfile`, `cargo metadata
 candidate publication and the stable updater endpoint remain to be verified
 with actual release tags.
 
+## GPUI release workflow
+
+- Release versioning and GPUI asset staging passed nine local tests.
+  The staging tests cover the three platform downloads, final checksums,
+  signed manifest URLs, and missing, duplicate or mismatched files.
+- The fresh kind v1.32.0 fixture with metrics-server v0.8.1 passed 24 shared
+  Kubernetes harnesses. Five probes skipped for missing fixtures. Service
+  forwards and links to Endpoints and EndpointSlices passed.
+- Core Clippy and 246 unit tests passed. The legacy Tauri Clippy and unit
+  tests and 516 frontend tests passed. The core and legacy Tauri Rust
+  dependency audits and the production frontend audit found zero vulnerabilities.
+- Hosted GPUI tag publication, a production-signed update, and clean-host
+  installation on each platform remain acceptance checks.
+
 ## Accessibility (B84)
 
 - **axe in the component tests**: every main view (ClusterOverview, ResourceTable
@@ -201,8 +215,8 @@ unzip -p k7s-diagnostics.zip \
   not granted. If a future feature needs one, add it deliberately.
 - **Supply chain.** `cargo audit` (fails on vulnerabilities; the gtk-rs
   "unmaintained" warnings on the Linux GTK stack are expected and don't gate)
-  and `pnpm audit --audit-level high` run in CI; Dependabot opens weekly bumps.
-  Local runs are clean today:
+  runs for the GPUI and shared-core lockfiles in release CI. Dependabot
+  opens weekly bumps. Local audits for the legacy builds:
   ```bash
   cargo audit --manifest-path src-tauri/Cargo.toml   # 0 vulnerabilities
   pnpm audit --prod --audit-level high               # no known vulnerabilities

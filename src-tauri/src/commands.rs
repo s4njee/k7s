@@ -975,10 +975,11 @@ pub async fn label_dependencies(
     let mut network_policies = Vec::new();
     let np_api: Api<NetworkPolicy> = Api::namespaced(client.clone(), &namespace);
     for np in np_api.list(&ListParams::default()).await?.items {
-        if let Some(spec) = np.spec.as_ref() {
-            if depends(&spec.pod_selector.match_labels.clone().unwrap_or_default()) {
-                network_policies.push(np.name_any());
-            }
+        let selector = np.spec.as_ref()
+            .and_then(|spec| spec.pod_selector.as_ref())
+            .and_then(|selector| selector.match_labels.as_ref());
+        if selector.is_some_and(depends) {
+            network_policies.push(np.name_any());
         }
     }
 

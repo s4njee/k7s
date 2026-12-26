@@ -473,7 +473,7 @@ mod tests {
     use super::*;
     use crate::error::ErrorCode;
     use crate::sink::Events;
-    use kube::core::ErrorResponse;
+    use kube::core::Status;
 
     #[tokio::test]
     async fn publishes_the_initial_list_without_waiting_for_a_resync() {
@@ -510,23 +510,13 @@ mod tests {
     /// A 403 on the initial list is Forbidden; a transport failure is Backoff.
     #[test]
     fn watch_errors_classify_forbidden_vs_transient() {
-        let forbidden = watcher::Error::WatchError(ErrorResponse {
-            status: "Failure".into(),
-            message: "forbidden".into(),
-            reason: "Forbidden".into(),
-            code: 403,
-        });
+        let forbidden = watcher::Error::WatchError(Status::failure("forbidden", "Forbidden").with_code(403).boxed());
         let (state, env) = classify_watch_error(&forbidden, "secrets");
         assert_eq!(state, WatcherState::Forbidden);
         assert_eq!(env.code, ErrorCode::Forbidden);
         assert_eq!(env.kind.as_deref(), Some("secrets"));
 
-        let transport = watcher::Error::WatchError(ErrorResponse {
-            status: "Failure".into(),
-            message: "gone".into(),
-            reason: "Expired".into(),
-            code: 410,
-        });
+        let transport = watcher::Error::WatchError(Status::failure("gone", "Expired").with_code(410).boxed());
         let (state, env) = classify_watch_error(&transport, "pods");
         assert_eq!(state, WatcherState::Backoff);
         assert_eq!(env.code, ErrorCode::NotFound);
@@ -536,24 +526,14 @@ mod tests {
     fn initial_list_404_is_unsupported_not_backoff() {
         // B90: a 404 on the watcher's *initial* list means the API isn't served
         // on this cluster — the kind is unsupported, and retrying is pointless.
-        let missing = watcher::Error::InitialListFailed(kube::Error::Api(ErrorResponse {
-            status: "Failure".into(),
-            message: "the server doesn't have a resource type".into(),
-            reason: "NotFound".into(),
-            code: 404,
-        }));
+        let missing = watcher::Error::InitialListFailed(kube::Error::Api(Status::failure("the server doesn't have a resource type", "NotFound").with_code(404).boxed()));
         let (state, env) = classify_watch_error(&missing, "mutatingadmissionpolicies");
         assert_eq!(state, WatcherState::Unsupported);
         assert_eq!(env.code, ErrorCode::NotFound);
 
         // A 404 on a later watch stays a transient Backoff (the resource may
         // exist; the watch just failed).
-        let watch_404 = watcher::Error::WatchError(ErrorResponse {
-            status: "Failure".into(),
-            message: "not found".into(),
-            reason: "NotFound".into(),
-            code: 404,
-        });
+        let watch_404 = watcher::Error::WatchError(Status::failure("not found", "NotFound").with_code(404).boxed());
         let (state, _) = classify_watch_error(&watch_404, "pods");
         assert_eq!(state, WatcherState::Backoff);
     }

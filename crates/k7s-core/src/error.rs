@@ -14,7 +14,7 @@
 //! envelope can classify a 401 from a 403 from a network blip instead of showing
 //! the same text for all of them.
 
-use kube::core::ErrorResponse;
+use kube::core::Status;
 use serde::{Serialize, Serializer};
 
 /// Stable machine-readable error code (serde kebab-case, e.g. `forbidden`).
@@ -299,7 +299,7 @@ fn classify_kube(e: &kube::Error) -> (ErrorCode, bool, ActionHint) {
 }
 
 /// Classify an HTTP-status API error by its code.
-fn classify_api(err: &ErrorResponse) -> (ErrorCode, bool, ActionHint) {
+fn classify_api(err: &Status) -> (ErrorCode, bool, ActionHint) {
     let retryable = (500..600).contains(&err.code) || err.code == 429;
     let (code, action) = match err.code {
         401 => (
@@ -420,12 +420,9 @@ mod tests {
     /// HTTP codes map to the stable codes the UI keys on.
     #[test]
     fn api_codes_classify() {
-        let api = |code: u16| kube::Error::Api(ErrorResponse {
-            status: "Failure".into(),
-            message: "secrets is forbidden: forbidden".into(),
-            reason: "Forbidden".into(),
-            code,
-        });
+        let api = |code: u16| {
+            kube::Error::Api(Status::failure("secrets is forbidden: forbidden", "Forbidden").with_code(code).boxed())
+        };
         let env = AppError::from(api(401)).envelope();
         assert_eq!(env.code, ErrorCode::Auth);
         assert!(!env.retryable);
@@ -468,18 +465,19 @@ mod tests {
         assert_eq!(AppError::from(missing).code(), ErrorCode::ExecMissing);
 
         let bad_out = kube::Error::Auth(AuthError::AuthExecParse(
-            serde_json::from_str::<serde_json::Value>("nope").unwrap_err(),
+            Box::new(serde_saphyr::from_str::<serde_json::Value>("[unterminated").unwrap_err()),
         ));
         let env = AppError::from(bad_out).envelope();
         assert_eq!(env.code, ErrorCode::ExecFailed);
         assert!(env.retryable);
 
-        // An ExitStatus built the portable way: run a command that fails.
-        let failed = std::process::Command::new("false").status().unwrap();
+        #[cfg(unix)]
+        let failed = <std::process::ExitStatus as std::os::unix::process::ExitStatusExt>::from_raw(1 << 8);
+        #[cfg(windows)]
+        let failed = <std::process::ExitStatus as std::os::windows::process::ExitStatusExt>::from_raw(1);
         let nonzero = kube::Error::Auth(AuthError::AuthExecRun {
             cmd: "plugin".into(),
-            status: failed,
-            out: std::process::Output { stdout: vec![], stderr: vec![], status: failed },
+            out: Box::new(std::process::Output { stdout: vec![], stderr: vec![], status: failed }),
         });
         assert_eq!(AppError::from(nonzero).code(), ErrorCode::ExecFailed);
     }
@@ -502,12 +500,7 @@ mod tests {
     /// string stays in detail (diagnostics), not the primary message.
     #[test]
     fn envelope_has_action_and_keeps_raw_in_detail() {
-        let env = AppError::from(kube::Error::Api(ErrorResponse {
-            status: "Failure".into(),
-            message: "forbidden".into(),
-            reason: "Forbidden".into(),
-            code: 403,
-        }))
+        let env = AppError::from(kube::Error::Api(Status::failure("forbidden", "Forbidden").with_code(403).boxed()))
         .envelope_for("secrets");
         assert_eq!(env.kind.as_deref(), Some("secrets"));
         assert!(!env.message.contains("forbidden"), "safe message, not the raw API text");
