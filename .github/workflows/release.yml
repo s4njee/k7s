@@ -248,6 +248,7 @@ jobs:
       - name: Archive the macOS bundle
         if: runner.os == 'macOS'
         run: |
+          codesign --verify --strict --deep 'target/packages/k7s GPUI.app'
           ditto -c -k --keepParent 'target/packages/k7s GPUI.app' target/packages/k7s-gpui-macos-arm64.zip
       - name: Verify signed updates on macOS
         if: runner.os == 'macOS'
