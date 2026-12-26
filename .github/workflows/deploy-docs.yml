@@ -32,12 +32,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('docs-{0}', github.ref) || 'pages' }}
+  group: docs-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,6 +67,7 @@ jobs:
         run: |
           CHROME_BIN="$(command -v google-chrome)" || CHROME_BIN="$(command -v chromium)"
           export CHROME_BIN
+          "$CHROME_BIN" --version
           pnpm exec vite --host 127.0.0.1 --port 5199 --strictPort > "$RUNNER_TEMP/wiki-vite.log" 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
@@ -83,13 +85,13 @@ jobs:
           touch out/.nojekyll
 
       - name: Upload GitHub Pages artifact
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: wiki/out
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     permissions:
       pages: write
       id-token: write

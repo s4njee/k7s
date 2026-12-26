@@ -64,20 +64,27 @@ const helpers = `
 `;
 
 async function target(profile, chrome) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (chrome.exitCode !== null) throw new Error(`Chrome exited with ${chrome.exitCode}`);
+  const deadline = Date.now() + 30_000;
+  let lastError;
+  while (Date.now() < deadline) {
+    if (chrome.exitCode !== null || chrome.signalCode !== null) {
+      throw new Error(`Chrome exited during startup (${chrome.exitCode ?? chrome.signalCode}).`);
+    }
     try {
       const [port] = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n");
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(1000),
+      });
+      if (!response.ok) throw new Error(`Chrome's target list returned HTTP ${response.status}.`);
       const pages = await response.json();
-      const page = pages.find((item) => item.type === "page");
+      const page = pages.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
       if (page) return page.webSocketDebuggerUrl;
-    } catch {
-      // Chrome writes its port file after the debugger starts.
+    } catch (error) {
+      lastError = error;
     }
-    await sleep(100);
+    await sleep(200);
   }
-  throw new Error("Chrome did not expose a debugging target.");
+  throw new Error("Chrome did not expose a debugging target within 30 seconds.", { cause: lastError });
 }
 
 async function session(address) {
@@ -117,7 +124,11 @@ async function main() {
     "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
     `--window-size=${width},${height}`, "--hide-scrollbars",
     "--no-first-run", "--no-default-browser-check", "about:blank",
-  ], { stdio: "ignore" });
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  let chromeLog = "";
+  chrome.stderr.setEncoding("utf8").on("data", (chunk) => {
+    chromeLog = (chromeLog + chunk).slice(-8192);
+  });
   const launchFailure = new Promise((_, reject) => chrome.once("error", reject));
   let client;
   try {
@@ -154,6 +165,9 @@ async function main() {
       await writeFile(join(out, `${name}.png`), Buffer.from(data, "base64"));
       console.log(`Captured ${name}.png`);
     }
+  } catch (error) {
+    if (chromeLog.trim()) console.error(chromeLog.trimEnd());
+    throw error;
   } finally {
     client?.close();
     chrome.kill();
