@@ -124,6 +124,12 @@ jobs:
 
       - name: Provision the fixture cluster
         run: |
+          kind create cluster --config dev/cluster/kind-config.yaml --wait 90s
+          # Preload the official BusyBox image used by the workload and Helm fixtures.
+          fixture_image=public.ecr.aws/docker/library/busybox@sha256:b7f3d86d6e84fc17718c48bcde1450807faa2d56704205c697b4bd5df7b9e29f
+          docker exec k7s-dev-control-plane crictl pull "$fixture_image"
+          docker exec k7s-dev-control-plane ctr --namespace k8s.io images tag --force \
+            "$fixture_image" docker.io/library/busybox:1.36
           ./dev/cluster/up.sh --metrics
           ./dev/cluster/helm-fixture.sh
           # A second context into the same cluster: multi_cluster_check's point is
@@ -136,6 +142,14 @@ jobs:
           node dev/run-harnesses.mjs \
             --fixtures kind,helm,metrics,multi \
             --json harness-results.json 2>&1 | tee harness-run.log
+
+      - name: Collect fixture state on failure
+        if: failure()
+        run: |
+          if kubectl --context kind-k7s-dev get nodes -o wide; then
+            kubectl --context kind-k7s-dev get pods -A -o wide
+            kubectl --context kind-k7s-dev get events -A --sort-by=.metadata.creationTimestamp
+          fi
 
       - name: Upload harness results and logs
         if: always()

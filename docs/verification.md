@@ -50,6 +50,10 @@ with actual release tags.
 - Core Clippy and 246 unit tests passed. The legacy Tauri Clippy and unit
   tests and 516 frontend tests passed. The core and legacy Tauri Rust
   dependency audits and the production frontend audit found zero vulnerabilities.
+- A local macOS Apple Silicon `0.7.0-rc.1` GPUI snapshot app bundle
+  reported the candidate version. The packaged app connected to kind,
+  displayed a ConfigMap and its YAML, and displayed the watcher update
+  after the ConfigMap changed.
 - Hosted GPUI tag publication, a production-signed update, and clean-host
   installation on each platform remain acceptance checks.
 
