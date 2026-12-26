@@ -2469,7 +2469,7 @@ dependencies = [
 
 [[package]]
 name = "k7s"
-version = "0.6.0"
+version = "0.7.0-rc.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "k7s-core"
-version = "0.6.0"
+version = "0.7.0-rc.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
