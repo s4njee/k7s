@@ -4056,7 +4056,7 @@ dependencies = [
 [[package]]
 name = "mkit"
 version = "0.1.0"
-source = "git+https://github.com/s4njee/mkit?rev=7843ec5964d357328c94771c454a4423a7ebf85f#7843ec5964d357328c94771c454a4423a7ebf85f"
+source = "git+https://github.com/s4njee/mkit?rev=7ad448859059c9f8660fe787744f88de140453a2#7ad448859059c9f8660fe787744f88de140453a2"
 dependencies = [
  "gpui-pre",
  "mkit-core",
@@ -4065,7 +4065,7 @@ dependencies = [
 [[package]]
 name = "mkit-core"
 version = "0.1.0"
-source = "git+https://github.com/s4njee/mkit?rev=7843ec5964d357328c94771c454a4423a7ebf85f#7843ec5964d357328c94771c454a4423a7ebf85f"
+source = "git+https://github.com/s4njee/mkit?rev=7ad448859059c9f8660fe787744f88de140453a2#7ad448859059c9f8660fe787744f88de140453a2"
 dependencies = [
  "block2 0.6.2",
  "futures",
@@ -6177,10 +6177,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap",
  "itoa",
  "memchr",

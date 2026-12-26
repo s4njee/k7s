@@ -23,9 +23,8 @@ path = "src/main.rs"
 k7s-core = { path = "../k7s-core" }
 
 gpui = { package = "gpui-pre", version = "=0.3.5" }
-# xxplorer's component kit, at the revision xxplorer pins: the search field
-# (with its text field), tooltips and key hints. Same gpui-pre as above.
-mkit = { git = "https://github.com/s4njee/mkit", rev = "7843ec5964d357328c94771c454a4423a7ebf85f", default-features = false, features = ["search-field", "text-field", "text-area", "tooltip", "key-hint"] }
+# xxplorer's component kit with the patched serde_json dependency.
+mkit = { git = "https://github.com/s4njee/mkit", rev = "7ad448859059c9f8660fe787744f88de140453a2", default-features = false, features = ["search-field", "text-field", "text-area", "tooltip", "key-hint"] }
 
 # The backend runs on tokio; GPUI has its own executor. Results and events
 # cross over on futures channels.

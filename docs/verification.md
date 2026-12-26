@@ -48,7 +48,7 @@ with actual release tags.
   Kubernetes harnesses. Five probes skipped for missing fixtures. Service
   forwards and links to Endpoints and EndpointSlices passed.
 - Core Clippy and 246 unit tests passed. The legacy Tauri Clippy and unit
-  tests and 516 frontend tests passed. The core and legacy Tauri Rust
+  tests and 516 frontend tests passed. The GPUI, core and legacy Tauri Rust
   dependency audits and the production frontend audit found zero vulnerabilities.
 - A local macOS Apple Silicon `0.7.0-rc.1` GPUI snapshot app bundle
   reported the candidate version. The packaged app connected to kind,
