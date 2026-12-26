@@ -7,6 +7,7 @@ on:
       - 'dev/gpui/**'
       - 'dev/check-version.sh'
       - 'dev/bump.sh'
+      - 'dev/release-version.mjs'
       - 'dev/updater-manifest.mjs'
       - 'src-tauri/icons/**'
       - '.github/workflows/gpui.yml'
@@ -17,6 +18,7 @@ on:
       - 'dev/gpui/**'
       - 'dev/check-version.sh'
       - 'dev/bump.sh'
+      - 'dev/release-version.mjs'
       - 'dev/updater-manifest.mjs'
       - 'src-tauri/icons/**'
       - '.github/workflows/gpui.yml'
@@ -57,6 +59,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Verify release version
         run: ../../dev/check-version.sh
       - name: Require a release tag and updater key for signed packages
@@ -121,10 +126,6 @@ jobs:
             crates/k7s-gpui/target/packages/*.exe
             crates/k7s-gpui/target/packages/*.sig
           if-no-files-found: error
-      - uses: actions/setup-node@v4
-        if: runner.os == 'Linux'
-        with:
-          node-version: 22
       - name: Create the native smoke fixture
         if: runner.os == 'Linux'
         run: |

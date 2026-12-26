@@ -7,10 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Versioning.** A minor version (0.x) advances per release-map row in
 [`backlog.md`](backlog.md) — each row is one themed release; a patch
-(0.x.y) is a bug fix. A release is `dev/bump.sh X.Y.Z` → commit → tag
-`vX.Y.Z` → push. `dev/bump.sh` keeps the three files that carry the version
-(`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`) in sync,
-and CI refuses a tag whose three versions disagree.
+(0.x.y) is a bug fix. Run `dev/bump.sh X.Y.Z-rc.N` before tagging a release
+candidate. Candidate builds keep the notes in `[Unreleased]`. Run
+`dev/bump.sh X.Y.Z` for the stable cut, then commit and tag `vX.Y.Z`.
+CI checks that the tag, app metadata and lockfiles carry the same version.
 
 ## [Unreleased]
 

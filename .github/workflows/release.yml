@@ -2,17 +2,14 @@
 #
 # Runs on:
 #   - a `v*` tag  → builds and attaches the artifacts to a GitHub Release
-#   - a push/PR   → runs the checks only, so a break is caught before tagging
+#   - a push/PR   → runs the checks and builds before tagging
 #   - manually    → workflow_dispatch, to get a build without cutting a tag
 #
-# The check-version job runs on every trigger: the version lives in three files
-# (package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json) and a tag
-# whose three versions disagree (or that doesn't match the tag name) is refused
-# up front (B69) — dev/bump.sh is the single way to move all three.
+# Release metadata and lockfiles must agree with the tag before signing or
+# bundling. RC tags publish as prereleases and keep the stable updater channel.
 #
-# Three build jobs, one per OS (B71). macOS builds a .app/.dmg (a .app can only
-# be produced on a macOS runner); Windows builds NSIS + MSI; Linux builds
-# AppImage + deb + rpm. The Windows/Linux jobs are the verification for the
+# Three platform builds (B71): macOS app ZIP with an optional DMG, Windows
+# NSIS installer, and Linux AppImage. The Windows/Linux jobs verify the
 # platform-conditional code (menu, kubeconfig separator, window-state save) —
 # nothing there is exercisable from a macOS-only dev machine.
 #
@@ -49,13 +46,19 @@ concurrency:
 
 jobs:
   check-version:
-    # Cheap enough to run on every push/PR; the tag check only fires on a `v*`
-    # tag push, where GITHUB_REF_TYPE=tag.
     runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
-      - name: The three version files agree (and the tag, on tag pushes)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check release metadata and tag
+        id: version
         run: ./dev/check-version.sh
+      - name: Test release candidate versioning
+        run: node --test dev/release-version.test.mjs
 
   # Supply-chain gates (B75): fail on known-vulnerable dependencies, in either
   # lockfile. `cargo audit` exits non-zero only on actual vulnerabilities — the
@@ -90,6 +93,7 @@ jobs:
   # presence of the updater key once, then use this non-sensitive output to
   # decide whether the manifest job should run.
   signing-key:
+    needs: check-version
     runs-on: ubuntu-latest
     outputs:
       available: ${{ steps.check.outputs.available }}
@@ -152,7 +156,7 @@ jobs:
       # Compile all 24 example binaries once; the runner invokes them directly
       # rather than `cargo run`-ing each.
       - name: Build the example harnesses
-        run: cargo build --examples
+        run: cargo build --locked --examples
         working-directory: src-tauri
 
       - name: Provision the fixture cluster
@@ -186,9 +190,9 @@ jobs:
         run: ./dev/cluster/down.sh
 
   build:
-    # macos-14 is arm64. The intel runner would need its own job and a separate
-    # artifact; k7s only ships a build for the arch it was built on.
-    runs-on: macos-14
+    needs: check-version
+    # macos-15 is arm64. Intel would need its own runner and artifact.
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -229,11 +233,11 @@ jobs:
 
       - name: Clippy
         # Same gate as local development: warnings are errors.
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: src-tauri
 
       - name: Rust tests
-        run: cargo test
+        run: cargo test --locked
         working-directory: src-tauri
 
       # The Kubernetes backend is its own crate (shared with the GPUI front
@@ -241,8 +245,8 @@ jobs:
       # target dir, so the rust-cache above covers it.
       - name: Core clippy and tests
         run: |
-          cargo clippy --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
-          cargo test --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
+          cargo clippy --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
+          cargo test --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
         working-directory: src-tauri
 
       # ---- build ----
@@ -271,7 +275,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --bundles app --config updater-overlay.json
+        run: pnpm tauri build --bundles app --config updater-overlay.json -- --locked
 
       - name: Zip the .app
         # ditto, not `zip`: it preserves the bundle's symlinks and resource forks,
@@ -292,7 +296,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --bundles dmg --config updater-overlay.json
+        run: pnpm tauri build --bundles dmg --config updater-overlay.json -- --locked
 
       - name: Note a skipped DMG
         if: steps.dmg.outcome == 'failure'
@@ -326,6 +330,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           draft: false
+          prerelease: ${{ needs.check-version.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.check-version.outputs.prerelease == 'true' && 'false' || '' }}
           generate_release_notes: true
           body: |
             Unsigned build — macOS will quarantine it on download.
@@ -336,6 +342,7 @@ jobs:
   # own bundle targets. The matrix is the only place this code gets verified —
   # none of it runs from a macOS-only dev machine.
   build-windows-linux:
+    needs: check-version
     strategy:
       fail-fast: false
       matrix:
@@ -346,7 +353,7 @@ jobs:
             updater-name: updater-windows
             artifact-paths: |
               src-tauri/target/release/bundle/nsis/*.exe
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             bundles: appimage
             artifact-name: k7s-linux
             updater-name: updater-linux
@@ -379,7 +386,7 @@ jobs:
       # in place before any cargo invocation (build scripts pkg-config it).
       # `patchelf`/`rpm` are what the tauri bundler shells out to for deb/rpm.
       - name: Install system dependencies (Linux)
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -408,12 +415,12 @@ jobs:
         run: pnpm test
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: src-tauri
 
       - name: Rust tests (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test
+        if: runner.os == 'Linux'
+        run: cargo test --locked
         working-directory: src-tauri
 
       # Tauri's Windows test binary links WebView2 and cannot start headlessly
@@ -422,14 +429,14 @@ jobs:
       # launching the native test executable.
       - name: Rust test compilation (Windows)
         if: matrix.os == 'windows-latest'
-        run: cargo test --no-run
+        run: cargo test --locked --no-run
         working-directory: src-tauri
 
       # k7s-core has no WebView, so its tests run on both OSes.
       - name: Core clippy and tests
         run: |
-          cargo clippy --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
-          cargo test --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
+          cargo clippy --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target --all-targets -- -D warnings
+          cargo test --locked --manifest-path ../crates/k7s-core/Cargo.toml --target-dir target
         working-directory: src-tauri
 
       # ---- build ----
@@ -454,7 +461,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --bundles ${{ matrix.bundles }} --config updater-overlay.json
+        run: pnpm tauri build --bundles ${{ matrix.bundles }} --config updater-overlay.json -- --locked
 
       # First-window-paint probe (best-effort, B71): launch the built binary and
       # confirm it survives long enough to have opened a window. A smoke test,
@@ -464,7 +471,7 @@ jobs:
       # quirks); a crash here is a warning, not a release blocker, until the
       # first real-host pass has validated the probe itself.
       - name: Smoke-launch the binary (Linux)
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         continue-on-error: true
         env:
           WEBKIT_DISABLE_COMPOSITING_MODE: "1"
@@ -520,18 +527,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           draft: false
+          prerelease: ${{ needs.check-version.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.check-version.outputs.prerelease == 'true' && 'false' || '' }}
           files: ${{ matrix.artifact-paths }}
 
   # Automatic updates (B72): assemble the signed manifest (latest.json) from the
   # three platform builds' `.sig` files and attach it to the release, where the
   # app's configured endpoint (…/releases/latest/download/latest.json) serves it
   # once the release is published. Runs only when the updater signing key is a
-  # CI secret — without it there are no signed artifacts to advertise. On a
-  # non-tag run (PR/push) the manifest is still assembled and validated; only a
-  # tag push attaches it.
+  # CI secret. Only stable tags publish this manifest to the stable channel.
   publish-updates:
-    needs: [build, build-windows-linux, signing-key]
-    if: needs.signing-key.outputs.available == 'true'
+    needs: [check-version, build, build-windows-linux, signing-key]
+    if: github.ref_type == 'tag' && needs.check-version.outputs.prerelease == 'false' && needs.signing-key.outputs.available == 'true'
     runs-on: ubuntu-latest
 
     steps:

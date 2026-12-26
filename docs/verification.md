@@ -20,6 +20,25 @@ lint and test counts.
 | Release bundle | `pnpm run tauri:build` | `k7s.app` built (arm64, `io.k7s.app`); `.dmg` styling step needs a GUI session — see note below |
 | Wiki export (B86) | `node --experimental-strip-types dev/wiki-reference.mjs --check`, `node dev/wiki-shots.mjs`, and `npm run wiki:build` | Generated references matched source. All 17 demo screenshots and the static export built locally. |
 
+## Release candidate versioning (R1)
+
+On 2026-12-26, two candidate tags and a stable tag were exercised in a local
+verification clone. Both candidates preserved `CHANGELOG.md` byte for byte.
+The stable bump moved the unreleased notes into a single `0.7.0` entry. A
+mismatched tag failed the version gate before it emitted the release type.
+
+| Local tag | Local commit | macOS 26.6.2 arm64 package |
+| --- | --- | --- |
+| `v0.7.0-rc.1` | `b28ef88` | Debug app bundle reported `0.7.0-rc.1` |
+| `v0.7.0-rc.2` | `04ca5b5` | Debug app bundle reported `0.7.0-rc.2` |
+| `v0.7.0` | `a2912f3` | Debug app bundle reported `0.7.0` |
+
+The clean checkouts used `pnpm install --frozen-lockfile`, `cargo metadata
+--locked` for the three crates, and `pnpm tauri build --debug --bundles app
+--no-sign -- --locked`. The second candidate also passed `npm ci`. Hosted
+candidate publication and the stable updater endpoint remain to be verified
+with actual release tags.
+
 ## Accessibility (B84)
 
 - **axe in the component tests**: every main view (ClusterOverview, ResourceTable

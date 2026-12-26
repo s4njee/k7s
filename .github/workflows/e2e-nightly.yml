@@ -48,6 +48,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Check release metadata and tag
+        run: ./dev/check-version.sh
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
@@ -84,7 +87,7 @@ jobs:
       # binary embeds ../dist, so the frontend build above must run first.
       - name: Build the app (e2e config)
         run: |
-          TAURI_CONFIG="$(cat ../dev/tauri.e2e.conf.json)" cargo build --release --features custom-protocol
+          TAURI_CONFIG="$(cat ../dev/tauri.e2e.conf.json)" cargo build --locked --release --features custom-protocol
         working-directory: src-tauri
 
       - name: Install kind, kubectl, and helm

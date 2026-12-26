@@ -34,6 +34,11 @@ preview until its own install and update tests pass.
   **Accept** — Build two RCs and a stable version from clean checkouts with
   locked dependencies. A mismatched tag fails before signing. RCs publish
   as prereleases and leave the stable update endpoint unchanged.
+  **Local verification** — The version gate rejected a mismatched tag. Two
+  candidates and the stable version produced macOS arm64 debug bundles from
+  clean checkouts with locked dependencies. The candidates kept the stable
+  notes available for the final changelog entry. Hosted package and publication
+  acceptance remains open. See [R1 verification](docs/verification.md#release-candidate-versioning-r1).
 
 - [ ] **R2 — Publish once, after verification.** In [release.yml](.github/workflows/release.yml)
   platform jobs currently attach files independently. Stage all packages in
