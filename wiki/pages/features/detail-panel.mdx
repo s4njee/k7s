@@ -26,28 +26,24 @@ Clicking any row or pressing <kbd>Enter</kbd> opens the side Detail Panel, provi
 
 ![Properties Reference Inspector](/screenshots/03-properties.png)
 <div className="screenshot-caption">
-  The Properties inspector resolves live references (e.g. Pod -> ReplicaSet -> Deployment, Secrets, ConfigMaps).
+  The native Properties tab resolves this Ingress rule to its backing Service.
 </div>
 
-The **Properties** tab answers *"What is this object actually wired to?"*:
-- **Resolved Hyperlinks:** References are resolved live against the cluster. A Pod's owner link resolves *through* its ReplicaSet to the parent Deployment; a Service link resolves to backing Endpoints and Pods; an Ingress links to TLS Secrets and Services.
-- **Missing References Called Out:** Unresolved links are explicitly flagged as `(not found)` rather than failing silently or 404ing.
-- **Live Metadata Editor:** Directly add, edit, or delete Labels and Annotations without writing raw YAML.
-- **Safe Secrets Inspection:** Secret keys are listed with encoded sizes; values are redacted server-side by default with explicit click-to-reveal controls.
+The GPUI **Properties** tab shows backing Services and TLS references for Ingresses. For Secrets, it lists keys and keeps values redacted until you explicitly reveal them.
 
 ---
 
 ## 3. YAML Tab & Server-Side Dry Run
 
-![YAML Editor with Server-Side Dry Run](/screenshots/04-yaml.png)
+![GPUI Deployment YAML editor](/screenshots/04-yaml.png)
 <div className="screenshot-caption">
-  CodeMirror 6 YAML editor with token-matched syntax highlighting and dry-run validation.
+  Edit a Deployment in GPUI and choose Preview to run the server-side dry run.
 </div>
 
-- **CodeMirror 6 Editor:** Fast, responsive YAML editing with full syntax highlighting, indentation guides, and line numbers.
+- **YAML Editor:** Open the resource's YAML tab and choose **Edit** to change it.
 - **Server-Side Dry Run:** Before applying changes, k7s executes a server-side dry run (`dryRun=All`) to validate mutations against cluster admission controllers and webhooks.
 - **Diff Preview:** Displays an exact visual diff of mutating webhook changes and defaultings before committing.
-- **Inline API Error Reporting:** Validation errors (e.g. immutable field violations) are highlighted directly in the editor with API error messages verbatim.
+- **API Errors:** If validation fails, the editor shows the Kubernetes error so you can revise the YAML.
 
 ---
 
@@ -58,7 +54,7 @@ The **Properties** tab answers *"What is this object actually wired to?"*:
   Diff inspector comparing live runtime object against last-applied-configuration or managed-fields baseline.
 </div>
 
-- Side-by-side and inline diff visualizer.
+- Inline diff with added and removed lines.
 - Identifies cluster mutations introduced by controllers, webhooks, or manual edits.
 
 ---
@@ -67,7 +63,7 @@ The **Properties** tab answers *"What is this object actually wired to?"*:
 
 ![Events Tab](/screenshots/14-events-tab.png)
 <div className="screenshot-caption">
-  Events tab with color-coded Normal and Warning event cards and timestamps.
+  Pod events plotted over time in the Events tab's Timeline view.
 </div>
 
 - **Event Cards:** Categorized by `Normal` (green) and `Warning` (red), displaying reason, message, count, and last seen timestamp.
@@ -77,14 +73,13 @@ The **Properties** tab answers *"What is this object actually wired to?"*:
 
 ## 6. Metrics & Pod Sparklines
 
-![Node and Pod Metrics](/screenshots/06-metrics.png)
+![Pod CPU and memory in GPUI](/screenshots/06-metrics.png)
 <div className="screenshot-caption">
-  Plotly metrics charts with Prometheus PromQL backfilling and node filesystem utilization.
+  The Pods table and detail panel show CPU, memory, and resource requests.
 </div>
 
-- **Pod Sparklines:** Real-time CPU and Memory sparkline charts overlaid with declared `requests` and `limits`.
-- **Node Exporter Integration:** Detailed node metrics (CPU cores, memory distribution, network I/O, and disk filesystem utilization sorted fullest-first).
-- **Prometheus Backfilling:** When Prometheus is detected, queries historical PromQL data to backfill time-series charts across historical hours.
+- **Live Pod Metrics:** CPU and memory values appear when the cluster provides metrics-server.
+- **Pod History:** With a Prometheus source, the detail panel plots CPU and memory alongside declared requests and limits.
 
 ---
 
@@ -99,12 +94,11 @@ The **Properties** tab answers *"What is this object actually wired to?"*:
 
 ---
 
-## 8. Interactive Shell & Node Root Debug Shell
+## 8. Interactive Pod Shell
 
 ![Interactive Pod Shell](/screenshots/05-shell.png)
 <div className="screenshot-caption">
-  Interactive container exec shell powered by xterm.js.
+  The native Shell tab connected to a container in the selected pod.
 </div>
 
-- **Container Exec Shell:** Full interactive TTY shell into any running container powered by xterm.js and Tauri PTY streams.
-- **Node Root Debug Shell:** Launch a root debug shell into any Kubernetes worker node. Spawns a privileged pod pinned to the target node running `nsenter` into host namespaces, protected by an explicit security consent screen and an auto-terminating server deadline.
+Open **Shell** on a running pod to start an interactive TTY session in one of its containers.

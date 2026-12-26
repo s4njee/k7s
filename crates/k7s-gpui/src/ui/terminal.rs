@@ -48,6 +48,16 @@ pub(super) struct Pane {
 }
 
 impl Pane {
+    #[cfg(all(feature = "snapshot", target_os = "macos"))]
+    pub(super) fn capture_command(&self, command: &[u8]) -> Result<(), String> {
+        self.input.try_send(command.to_vec()).map_err(|error| error.to_string())
+    }
+
+    #[cfg(all(feature = "snapshot", target_os = "macos"))]
+    pub(super) fn contains_output(&self, text: &str) -> bool {
+        self.parser.screen().contents().contains(text)
+    }
+
     fn update(&mut self, name: &str, payload: &Value) {
         if name == self.output_event {
             if let Some(text) = payload.get("data").and_then(Value::as_str) {

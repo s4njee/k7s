@@ -12,7 +12,21 @@ use serde_json::{Value, json};
 use super::{DetailTab, Workspace, Yaml};
 use crate::dashboard::Target;
 
+#[cfg(target_os = "macos")]
+mod wiki;
+
 pub(crate) fn schedule(handle: WindowHandle<Workspace>, cx: &mut App) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(directory) = std::env::var_os("K7S_WIKI_CAPTURE_DIR").map(PathBuf::from) {
+        cx.spawn(async move |cx| {
+            if let Err(error) = wiki::capture(handle, cx, &directory).await {
+                eprintln!("k7s: wiki screenshots failed: {error}");
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+        return true;
+    }
     let Some(directory) = std::env::var_os("K7S_NATIVE_SMOKE_DIR").map(PathBuf::from) else { return false };
     cx.spawn(async move |cx| {
         let report = match run(handle, cx, &directory).await {

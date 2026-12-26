@@ -13,7 +13,7 @@ This page outlines the development lifecycle, scripts, and workflows for contrib
 | `dev/run.sh` | Shell launcher | Cleans stale vite instances on port 1420, removes old `dist/`, and runs Tauri safely. |
 | `dev/verify.sh` | CI verification | Runs `cargo clippy`, `cargo test`, `pnpm run typecheck`, and `pnpm test`. |
 | `dev/bump.sh <ver>` | Version synchronization | Atomically bumps version in `package.json`, `src-tauri/Cargo.toml`, and `tauri.conf.json`. |
-| `dev/shots.mjs` | Screenshot automation | Uses Puppeteer/Playwright to capture pristine documentation screenshots in demo mode. |
+| `dev/wiki-shots.mjs` | Wiki screenshots | Captures the native GPUI app from a synthetic kind fixture on macOS. |
 | `dev/run-harnesses.mjs` | Live harness runner | Executes all discovery-based live cluster verification harnesses in `src-tauri/examples/`. |
 
 ---
@@ -37,3 +37,27 @@ Always ensure CI gates pass locally:
 ```bash
 ./dev/verify.sh
 ```
+
+### 4. Refresh the Wiki Screenshots
+
+On macOS, set `KUBECONFIG` to a dedicated file for the synthetic kind fixture
+before running the setup commands. Changing the fixture Deployment's limits
+gives the Diff tab a change to show.
+
+```bash
+export KUBECONFIG=/path/to/fixture-config
+dev/cluster/up.sh --metrics
+dev/cluster/helm-fixture.sh
+kubectl --context kind-k7s-dev -n prod set resources deployment/valkyrie-api \
+  -c valkyrie-api --limits=cpu=200m,memory=96Mi
+kubectl --context kind-k7s-dev -n prod rollout status deployment/valkyrie-api
+
+cd crates/k7s-gpui
+cargo build --locked --features snapshot
+cd ../..
+node dev/wiki-shots.mjs --app crates/k7s-gpui/target/debug/k7s-gpui \
+  --kubeconfig "$KUBECONFIG" --context kind-k7s-dev
+```
+
+Review the PNGs in `wiki/public/screenshots` before committing them. The Pages
+workflow checks and publishes these files.

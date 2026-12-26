@@ -92,6 +92,11 @@ impl LogSession {
         self.stream.is_some()
     }
 
+    #[cfg(all(feature = "snapshot", target_os = "macos"))]
+    pub(super) fn has_output(&self) -> bool {
+        !self.data.is_empty()
+    }
+
     fn new(key: u64, target: Target, options: Options, capacity: usize) -> Self {
         Self {
             key,

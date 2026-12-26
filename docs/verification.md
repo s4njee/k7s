@@ -18,7 +18,7 @@ lint and test counts.
 | Live harnesses (B83) | `./dev/cluster/up.sh --metrics && ./dev/cluster/helm-fixture.sh && node dev/run-harnesses.mjs --fixtures kind,helm,metrics,multi` | 23 passed on kind v1.35.0. Prometheus and StorageClass probes skipped for missing fixtures. |
 | Packaged e2e (B83) | `xvfb-run -a node dev/e2e.mjs` (Linux, needs `tauri-driver`) | All eight steps passed in an Ubuntu 24.04 VM, including outage recovery. Hosted seven-day flake acceptance is open. |
 | Release bundle | `pnpm run tauri:build` | `k7s.app` built (arm64, `io.k7s.app`); `.dmg` styling step needs a GUI session — see note below |
-| Wiki export (B86) | `node --experimental-strip-types dev/wiki-reference.mjs --check`, `node dev/wiki-shots.mjs`, and `npm run wiki:build` | Generated references matched source. All 17 demo screenshots and the static export built locally. |
+| Wiki export (B86) | `node --experimental-strip-types dev/wiki-reference.mjs --check`, `node dev/wiki-shots.mjs --check`, and `npm run wiki:build` | Checks generated references, the 17 published GPUI screenshots, and the static export. |
 
 ## Release candidate versioning (R1)
 

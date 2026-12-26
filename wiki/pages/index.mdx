@@ -2,7 +2,7 @@ import { Callout, Cards, Card } from 'nextra/components'
 
 # k7s — Kubernetes Visual Monitor
 
-**k7s** is a fast, keyboard-light, single-window **Kubernetes visual monitor** in the spirit of Lens, built as a desktop application with a high-performance **Rust backend (Tauri v2)** and a **React 19 + TypeScript** frontend.
+**k7s** is a single-window **Kubernetes visual monitor** with a native **GPUI** desktop interface and a **Rust** backend.
 
 Designed from the ground up for high fidelity, instant responsiveness, zero telemetry, and deep cluster inspection, k7s delivers the rich visual ergonomics of modern desktop tools while preserving the raw control and speed required by DevOps and SRE teams.
 
@@ -12,7 +12,7 @@ Designed from the ground up for high fidelity, instant responsiveness, zero tele
 
 ![The k7s Resource Table](/screenshots/01-pods-table.png)
 <div className="screenshot-caption">
-  The resource table with live stream counts, delta updates, and backend-driven status coloring.
+  The GPUI resource table showing pods and watcher status in a kind fixture.
 </div>
 
 ---
@@ -21,7 +21,7 @@ Designed from the ground up for high fidelity, instant responsiveness, zero tele
 
 <Cards num={3}>
   <Card title="⚡ Local-First & Blazing Fast" href="/architecture/overview">
-    Engineered with Tauri v2 and Rust for minimal memory footprint (&lt; 100MB RAM), fast cold starts, and buttery smooth 60fps virtualized tables handling 10,000+ objects.
+    Connect directly to your clusters from your desktop. Live watches update the virtualized resource tables as objects change.
   </Card>
   <Card title="🔒 Zero Telemetry & Privacy" href="/operations/security-and-privacy">
     Completely telemetry-free. No account logins, no cloud tracking, no analytics pinging back. Your kubeconfigs, cluster URLs, and tokens never leave your local machine.
@@ -36,7 +36,7 @@ Designed from the ground up for high fidelity, instant responsiveness, zero tele
     Multi-container interleaved streaming, follow/pause, `previous` container inspection for crash loops, since-time filtering, text search, and color-toned log levels.
   </Card>
   <Card title="🛠️ Server-Side Dry Run & Diff" href="/features/detail-panel#yaml-tab">
-    Built-in CodeMirror 6 YAML editor with dry-run diff against Kubernetes validating and mutating webhooks before committing any change.
+    Edit YAML and review the Kubernetes server-side dry-run diff before applying a change.
   </Card>
   <Card title="💻 Integrated kubectl Terminal" href="/features/kubectl-terminal">
     Cluster-scoped PTY terminal (⌘T) that spawns with your login shell PATH and an isolated single-context kubeconfig pointing directly at the active cluster.
@@ -63,7 +63,7 @@ Designed from the ground up for high fidelity, instant responsiveness, zero tele
 Explore the comprehensive guides and references below:
 
 - **[Getting Started](/getting-started)**: Installation on macOS, Linux, and Windows, building from source, running in demo mode, and configuration.
-- **[Architecture & Internals](/architecture/overview)**: Deep dive into the Rust `ClientManager`, watcher delta pipelines, Tauri IPC contract, and Zustand state architecture.
+- **[Architecture & Internals](/architecture/overview)** explains the shared Rust backend and how Kubernetes watches deliver updates.
 - **[Core Features](/features/cluster-management)**: Detailed guides on multi-cluster switching, tables, log streaming, YAML dry runs, Helm, port forwarding, and kubectl terminal.
 - **[Operations & Security](/operations/diagnostics)**: Diagnostics bundles, sanitization, log levels, security posture, and auto-updates.
 - **[Development & Testing](/development/workflow)**: Testing strategy, live cluster harnesses, kind fixture clusters, and accessibility verification.

@@ -61,18 +61,8 @@ jobs:
           pnpm exec vitest run --maxWorkers=4 --reporter=json --outputFile="$RUNNER_TEMP/wiki-tests.json"
           node --experimental-strip-types dev/wiki-reference.mjs --test-report "$RUNNER_TEMP/wiki-tests.json" --check-readme-tests
 
-      - name: Capture demo screenshots
-        env:
-          VITE_DEMO: '1'
-        run: |
-          CHROME_BIN="$(command -v google-chrome)" || CHROME_BIN="$(command -v chromium)"
-          export CHROME_BIN
-          "$CHROME_BIN" --version
-          pnpm exec vite --host 127.0.0.1 --port 5199 --strictPort > "$RUNNER_TEMP/wiki-vite.log" 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          curl --retry 20 --retry-delay 1 --retry-connrefused --fail --silent http://127.0.0.1:5199/ > /dev/null
-          node dev/wiki-shots.mjs
+      - name: Verify checked-in GPUI screenshots
+        run: node dev/wiki-shots.mjs --check
 
       - name: Build and export static wiki
         env:
